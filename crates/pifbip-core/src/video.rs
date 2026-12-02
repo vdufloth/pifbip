@@ -5,7 +5,9 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
+
+use crate::tools::tool_command;
 
 #[derive(Clone, Copy, Debug)]
 pub struct FrameSize {
@@ -21,7 +23,7 @@ impl FrameSize {
 
 /// Spawn ffmpeg decoding `path` to a raw rgba stream scaled to `size`.
 pub fn spawn_ffmpeg(path: &Path, size: FrameSize) -> Option<Child> {
-    Command::new("ffmpeg")
+    tool_command("ffmpeg")
         .args([
             "-i",
             &path.to_string_lossy(),

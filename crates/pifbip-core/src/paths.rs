@@ -3,9 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
-/// `$HOME`, if set.
+/// The home folder: `$HOME`, or `%USERPROFILE%` on Windows (which has no
+/// `$HOME`).
 pub fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(var).map(PathBuf::from)
 }
 
 /// An XDG base directory: `$<var>`, else `$HOME/<fallback>`.
@@ -38,13 +40,28 @@ pub fn cache_dir() -> Option<PathBuf> {
     xdg_dir("XDG_CACHE_HOME", ".cache")
 }
 
-/// Expand a leading `~` or `~/` to the home folder; other input is unchanged.
+/// Expand a leading `~`, `~/` (or `~\` on Windows) to the home folder;
+/// other input is unchanged.
 pub fn expand_home(input: &str) -> PathBuf {
-    match (input, home_dir()) {
-        ("~", Some(home)) => home,
-        (_, Some(home)) if input.starts_with("~/") => home.join(&input[2..]),
-        _ => PathBuf::from(input),
+    let Some(home) = home_dir() else {
+        return PathBuf::from(input);
+    };
+    if input == "~" {
+        return home;
     }
+    match strip_home_prefix(input) {
+        Some(rest) => home.join(rest),
+        None => PathBuf::from(input),
+    }
+}
+
+/// The part after `~/`, or after `~\` on Windows.
+fn strip_home_prefix(input: &str) -> Option<&str> {
+    let rest = input.strip_prefix("~/");
+    if cfg!(windows) {
+        return rest.or_else(|| input.strip_prefix("~\\"));
+    }
+    rest
 }
 
 /// Abbreviate a path under the home folder with `~`, e.g. `~/Downloads`.

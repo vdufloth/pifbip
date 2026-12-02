@@ -1,9 +1,9 @@
 //! PDF first-page rendering via `pdftoppm`.
 
 use std::path::PathBuf;
-use std::process::Command;
 
 use crate::files::unique_id;
+use crate::tools::tool_command;
 
 /// Render the first page of `filepath` to a PNG and return its path.
 ///
@@ -14,7 +14,7 @@ pub fn render_pdf_page(filepath: &std::path::Path) -> Option<PathBuf> {
     let prefix = std::env::temp_dir().join(format!("pifbip-pdf-{}", unique_id()));
     let prefix_str = prefix.to_string_lossy().to_string();
 
-    let output = Command::new("pdftoppm")
+    let output = tool_command("pdftoppm")
         .args(["-png", "-f", "1", "-l", "1", "-r", "150"])
         .arg(filepath)
         .arg(&prefix_str)
