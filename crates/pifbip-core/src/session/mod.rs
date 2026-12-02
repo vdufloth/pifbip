@@ -63,6 +63,9 @@ pub struct SortSession {
     recent_dirs: Vec<String>,
     /// Destination subfolders, cached so suggestions never hit the network.
     subdirs: Vec<String>,
+    /// Folders this session created; undo removes them again once empty,
+    /// and never touches folders that existed before.
+    created_dirs: Vec<PathBuf>,
     index: usize,
 }
 
@@ -100,6 +103,7 @@ impl SortSession {
             history,
             recent_dirs: Vec::new(),
             subdirs: Vec::new(),
+            created_dirs: Vec::new(),
             index: 0,
         };
         session.refresh_subdirs()?;
@@ -233,7 +237,7 @@ impl SortSession {
         }
         let dest_store = self.destination.store.clone();
         let target_dir = self.destination.root.join(subfolder);
-        if let Err(e) = dest_store.create_dir_all(&target_dir) {
+        if let Err(e) = self.create_target_dir(&target_dir) {
             return Outcome::MoveError(format!("creating directory: {e}"));
         }
 
@@ -244,8 +248,58 @@ impl SortSession {
         });
         match moved {
             Ok(dest_file) => self.record_move(subfolder, dest_file),
-            Err(e) => Outcome::MoveError(format!("moving file: {e}")),
+            Err(e) => {
+                self.prune_created(&target_dir);
+                Outcome::MoveError(format!("moving file: {e}"))
+            }
         }
+    }
+
+    /// Create `target_dir` (and missing parents), remembering which levels
+    /// did not exist before so undo can remove exactly those.
+    fn create_target_dir(&mut self, target_dir: &Path) -> io::Result<()> {
+        let missing = self.missing_levels(target_dir)?;
+        self.destination.store.create_dir_all(target_dir)?;
+        self.created_dirs.extend(missing);
+        Ok(())
+    }
+
+    /// `dir` and its parents below the destination root that don't exist yet.
+    fn missing_levels(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
+        let store = &self.destination.store;
+        let mut missing = Vec::new();
+        let mut level = dir;
+        while level != self.destination.root && !store.exists(level)? {
+            missing.push(level.to_path_buf());
+            let Some(parent) = level.parent() else { break };
+            level = parent;
+        }
+        Ok(missing)
+    }
+
+    /// Remove folders this session created, from `dir` upwards, while they
+    /// are empty. Stops at the first folder that is kept.
+    fn prune_created(&mut self, dir: &Path) {
+        let mut level = dir.to_path_buf();
+        while let Some(position) = self.created_dirs.iter().position(|d| *d == level) {
+            if self.destination.store.remove_empty_dir(&level).is_err() {
+                return;
+            }
+            self.created_dirs.swap_remove(position);
+            self.forget_subdir(&level);
+            let Some(parent) = level.parent() else { return };
+            level = parent.to_path_buf();
+        }
+    }
+
+    /// Drop a removed top-level folder from the cached listing.
+    fn forget_subdir(&mut self, dir: &Path) {
+        if dir.parent() != Some(self.destination.root.as_path()) {
+            return;
+        }
+        let name = file_name(dir);
+        self.subdirs.retain(|d| *d != name);
+        self.recent_dirs.retain(|d| *d != name);
     }
 
     fn record_move(&mut self, subfolder: &str, dest_file: PathBuf) -> Outcome {
@@ -275,8 +329,8 @@ impl SortSession {
         }
         // A previously moved file goes back to its origin first; if that
         // fails, nothing changes so the move can still be undone later.
-        if let Some(Action::Moved(moved_path)) = &self.history[self.index] {
-            if let Err(e) = self.restore(moved_path.clone(), self.index) {
+        if let Some(Action::Moved(moved_path)) = self.history[self.index].clone() {
+            if let Err(e) = self.restore(moved_path, self.index) {
                 return Outcome::MoveError(format!("undoing move: {e}"));
             }
         }
@@ -291,8 +345,8 @@ impl SortSession {
             return Outcome::AtStart;
         }
         self.index -= 1;
-        if let Some(Action::Moved(moved_path)) = &self.history[self.index] {
-            if let Err(e) = self.restore(moved_path.clone(), self.index) {
+        if let Some(Action::Moved(moved_path)) = self.history[self.index].clone() {
+            if let Err(e) = self.restore(moved_path, self.index) {
                 return Outcome::MoveError(format!("undoing move: {e}"));
             }
         }
@@ -300,14 +354,19 @@ impl SortSession {
         Outcome::Undone
     }
 
-    /// Move file `index` from `moved_path` (destination) back to its origin path.
-    fn restore(&self, moved_path: PathBuf, index: usize) -> io::Result<()> {
+    /// Move file `index` from `moved_path` (destination) back to its origin
+    /// path, then remove the folders this session created for it if empty.
+    fn restore(&mut self, moved_path: PathBuf, index: usize) -> io::Result<()> {
         transfer(
             self.destination.store.as_ref(),
             &moved_path,
             self.origin.store.as_ref(),
             &self.file_list[index],
-        )
+        )?;
+        if let Some(folder) = moved_path.parent() {
+            self.prune_created(folder);
+        }
+        Ok(())
     }
 
     /// Rename a destination subfolder. Recent-dir bookkeeping is updated so
@@ -332,10 +391,15 @@ impl SortSession {
     /// Files moved into a renamed folder now live under its new name; without
     /// this, undoing them would look for the old path and fail.
     fn repoint_history(&mut self, old_dir: &Path, new_dir: &Path) {
-        for action in self.history.iter_mut().flatten() {
-            let Action::Moved(path) = action else {
-                continue;
-            };
+        let moved = self
+            .history
+            .iter_mut()
+            .flatten()
+            .filter_map(|action| match action {
+                Action::Moved(path) => Some(path),
+                Action::Skipped => None,
+            });
+        for path in moved.chain(self.created_dirs.iter_mut()) {
             if let Ok(rest) = path.strip_prefix(old_dir) {
                 *path = new_dir.join(rest);
             }

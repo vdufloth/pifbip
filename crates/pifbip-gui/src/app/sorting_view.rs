@@ -10,7 +10,9 @@ use iced::{Alignment, ContentFit, Element, Length};
 use pifbip_core::{FileStatus, Outcome};
 
 use super::message::{Message, SortMsg};
-use super::sorting::{FILE_LIST_ID, PROMPT_ID, PreviewSlot, ROW_HEIGHT, Sorting, Status};
+use super::sorting::{
+    FILE_LIST_ID, PROMPT_ID, PreviewSlot, ROW_HEIGHT, Sorting, Status, VISIBLE_SUGGESTIONS,
+};
 use crate::i18n::Texts;
 use crate::preview::PreviewBody;
 use crate::theme;
@@ -21,7 +23,9 @@ use crate::widgets::{
 
 const LIST_WIDTH: f32 = 340.0;
 const SCROLLBAR_GAP: f32 = 6.0;
-const MAX_SUGGESTIONS: usize = 5;
+/// Height of one suggestion row and of the status line. Both areas keep a
+/// fixed height, so filtering never resizes the preview above them.
+const PROMPT_ROW_HEIGHT: f32 = 22.0;
 const PROGRESS_HEIGHT: f32 = 8.0;
 /// Longest origin/destination label shown in the header before eliding.
 const ROUTE_LABEL_CHARS: usize = 36;
@@ -244,29 +248,45 @@ fn prompt<'a>(sorting: &'a Sorting, t: &'static Texts) -> Element<'a, Message> {
 }
 
 fn suggestions<'a>(sorting: &'a Sorting, t: &'static Texts) -> Element<'a, Message> {
+    let shown = sorting.suggestion_window();
     let mut list = column![];
-    for (index, name) in sorting.suggestions.iter().take(MAX_SUGGESTIONS).enumerate() {
-        let selected = index == sorting.selected;
-        let marker = if selected { "▌" } else { " " };
-        list = list.push(
-            button(row![text(marker).color(theme::PRIMARY), text(name.as_str())].spacing(6))
-                .on_press(Message::Sort(SortMsg::Pick(index)))
-                .padding([0, 8])
-                .width(Length::Fill)
-                .style(theme::suggestion(selected)),
-        );
+    for index in shown.clone() {
+        list = list.push(suggestion_row(
+            &sorting.suggestions[index],
+            index,
+            index == sorting.selected,
+        ));
     }
-    let hidden = sorting.suggestions.len().saturating_sub(MAX_SUGGESTIONS);
+    let hidden = sorting.suggestions.len() - shown.len();
     if hidden > 0 {
         list = list.push(body((t.more_matches)(hidden), theme::MUTED));
     }
     if sorting.suggestions.is_empty() && !sorting.input.trim().is_empty() {
         list = list.push(body(t.new_folder, theme::MUTED));
     }
-    list.into()
+    // Room for every visible row plus the "more" line, whatever is shown.
+    let height = (VISIBLE_SUGGESTIONS + 1) as f32 * PROMPT_ROW_HEIGHT;
+    container(list).height(Length::Fixed(height)).into()
+}
+
+fn suggestion_row(name: &str, index: usize, selected: bool) -> Element<'_, Message> {
+    let marker = if selected { "▌" } else { " " };
+    button(row![text(marker).color(theme::PRIMARY), text(name)].spacing(6))
+        .on_press(Message::Sort(SortMsg::Pick(index)))
+        .padding([0, 8])
+        .height(Length::Fixed(PROMPT_ROW_HEIGHT))
+        .width(Length::Fill)
+        .style(theme::suggestion(selected))
+        .into()
 }
 
 fn status_line<'a>(status: &'a Status, t: &'static Texts) -> Element<'a, Message> {
+    container(status_text(status, t))
+        .height(Length::Fixed(PROMPT_ROW_HEIGHT))
+        .into()
+}
+
+fn status_text<'a>(status: &'a Status, t: &'static Texts) -> Element<'a, Message> {
     match status {
         Status::Idle | Status::Done(Outcome::Done) => {
             Space::new().height(Length::Fixed(4.0)).into()

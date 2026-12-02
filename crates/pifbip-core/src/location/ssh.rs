@@ -278,6 +278,10 @@ impl Store for SshStore {
         self.run(&shell::remove_cmd(path)).map(|_| ())
     }
 
+    fn remove_empty_dir(&self, path: &Path) -> io::Result<()> {
+        self.run(&shell::rmdir_cmd(path)).map(|_| ())
+    }
+
     fn file_size(&self, path: &Path) -> io::Result<u64> {
         let stdout = self.run(&shell::size_cmd(path))?;
         let text = String::from_utf8_lossy(&stdout);

@@ -353,3 +353,21 @@ fn escape_and_new_session_return_to_setup() {
     let _ = app.update(Message::Key(KeyPress::Letter('N')));
     assert!(app.sorting.is_none(), "N on the Done screen starts over");
 }
+
+/// Selecting past the visible suggestions scrolls the window with it.
+#[test]
+fn suggestion_window_follows_the_selection() {
+    let (_src, _dst, mut sorting) = sorting_fixture();
+    sorting.suggestions = (0..12).map(|i| format!("folder-{i:02}")).collect();
+    assert_eq!(sorting.suggestion_window(), 0..5);
+
+    for _ in 0..6 {
+        let _ = sorting.on_key(KeyPress::Down);
+    }
+    assert_eq!(sorting.selected, 6);
+    assert_eq!(sorting.suggestion_window(), 2..7);
+
+    sorting.suggestions.truncate(3);
+    sorting.selected = 0;
+    assert_eq!(sorting.suggestion_window(), 0..3);
+}
