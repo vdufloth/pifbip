@@ -6,7 +6,7 @@ Organização rápida de muitos arquivos quando não há padrão e você precisa
 
 O pifbip mostra cada arquivo de uma pasta de origem com uma prévia e pergunta para onde ele vai. Digite algumas letras e as pastas de destino existentes são filtradas enquanto você digita. Pressione Enter, o arquivo é movido e o próximo aparece. Origem e destino podem ser, cada um, uma pasta local **ou uma pasta em outra máquina via SSH**.
 
-![Demonstração da interface gráfica do pifbip](demo/gui-demo.gif)
+![Demonstração da interface gráfica do pifbip](https://raw.githubusercontent.com/vdufloth/pifbip/master/demo/gui-demo.gif)
 
 O pifbip tem duas interfaces sobre um núcleo compartilhado (`pifbip-core`):
 
@@ -22,15 +22,15 @@ Versões prontas do `pifbip-gui` são anexadas a cada [release no GitHub](https:
 **Linux (x86_64)**
 
 ```bash
-V=1.1.0
+V=1.1.0  # x-release-please-version
 base=https://github.com/vdufloth/pifbip/releases/download/v$V
-curl -LO "$base/pifbip-gui-v$V-linux-x86_64.tar.gz" -LO "$base/pifbip-gui-v$V-linux-x86_64.tar.gz.sha256"
+curl -fLO "$base/pifbip-gui-v$V-linux-x86_64.tar.gz" -fLO "$base/pifbip-gui-v$V-linux-x86_64.tar.gz.sha256"
 sha256sum -c "pifbip-gui-v$V-linux-x86_64.tar.gz.sha256"
 tar xzf "pifbip-gui-v$V-linux-x86_64.tar.gz"
-install -m 755 "pifbip-gui-v$V-linux-x86_64/pifbip-gui" ~/.local/bin/
+install -Dm755 "pifbip-gui-v$V-linux-x86_64/pifbip-gui" ~/.local/bin/pifbip-gui
 ```
 
-O binário roda em distribuições desktop com glibc 2.35 ou mais nova (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch atual…), em Wayland ou X11.
+Confira se `~/.local/bin` está no seu `PATH`. O binário roda em distribuições desktop com glibc 2.35 ou mais nova (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch atual…), em Wayland ou X11, e precisa da libxkbcommon e de drivers Vulkan ou OpenGL, que as distribuições desktop já trazem.
 
 **Windows (x86_64)**
 
@@ -100,7 +100,7 @@ Movimentações dentro da mesma máquina são uma simples renomeação. Entre m�
 
 ## CLI
 
-![Demonstração do pifbip no terminal](demo/demo.gif)
+![Demonstração do pifbip no terminal](https://raw.githubusercontent.com/vdufloth/pifbip/master/demo/demo.gif)
 
 ```bash
 pifbip-cli <origem> <destino> [opções]
@@ -121,8 +121,8 @@ Controles:
 
 - Digite o nome de uma pasta e pressione **Enter** para mover o arquivo para ela (criada se não existir).
 - **Tab** aceita a sugestão selecionada; **↑/↓** percorrem as sugestões, com as pastas usadas recentemente primeiro.
-- **←** volta ao arquivo anterior, desfazendo a movimentação.
-- **→**, ou **Enter** com o campo vazio, pula o arquivo.
+- **←** (campo vazio) volta ao arquivo anterior, desfazendo a movimentação.
+- **→** ou **Enter** (campo vazio) pulam o arquivo.
 - **Ctrl+R** renomeia a pasta selecionada.
 - **Ctrl+C** ou **Esc** sai.
 

@@ -6,7 +6,7 @@ Fast bulk file sorting when there's no pattern and you have to decide file by fi
 
 pifbip shows each file in a source folder with a preview and asks where it goes. Type a few letters and the existing destination folders are filtered as you type. Press Enter, the file is moved, and the next one loads. Origin and destination can each be a local folder **or a folder on another machine over SSH**.
 
-![pifbip GUI demo](demo/gui-demo.gif)
+![pifbip GUI demo](https://raw.githubusercontent.com/vdufloth/pifbip/master/demo/gui-demo.gif)
 
 pifbip comes in two front-ends over a shared core (`pifbip-core`):
 
@@ -22,15 +22,15 @@ Ready-to-run builds of `pifbip-gui` are attached to every [GitHub release](https
 **Linux (x86_64)**
 
 ```bash
-V=1.1.0
+V=1.1.0  # x-release-please-version
 base=https://github.com/vdufloth/pifbip/releases/download/v$V
-curl -LO "$base/pifbip-gui-v$V-linux-x86_64.tar.gz" -LO "$base/pifbip-gui-v$V-linux-x86_64.tar.gz.sha256"
+curl -fLO "$base/pifbip-gui-v$V-linux-x86_64.tar.gz" -fLO "$base/pifbip-gui-v$V-linux-x86_64.tar.gz.sha256"
 sha256sum -c "pifbip-gui-v$V-linux-x86_64.tar.gz.sha256"
 tar xzf "pifbip-gui-v$V-linux-x86_64.tar.gz"
-install -m 755 "pifbip-gui-v$V-linux-x86_64/pifbip-gui" ~/.local/bin/
+install -Dm755 "pifbip-gui-v$V-linux-x86_64/pifbip-gui" ~/.local/bin/pifbip-gui
 ```
 
-The binary runs on desktop distributions with glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+, current Arch…), on Wayland or X11.
+Make sure `~/.local/bin` is on your `PATH`. The binary runs on desktop distributions with glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+, current Arch…), on Wayland or X11, and needs libxkbcommon and Vulkan or OpenGL drivers, which desktop distributions ship.
 
 **Windows (x86_64)**
 
@@ -100,7 +100,7 @@ Moves within one machine are a plain rename. Moves between machines copy the fil
 
 ## CLI
 
-![pifbip CLI demo](demo/demo.gif)
+![pifbip CLI demo](https://raw.githubusercontent.com/vdufloth/pifbip/master/demo/demo.gif)
 
 ```bash
 pifbip-cli <source> <destination> [options]
@@ -121,8 +121,8 @@ Controls:
 
 - Type a folder name and press **Enter** to move the file there (created if it doesn't exist).
 - **Tab** accepts the highlighted suggestion; **↑/↓** move through the suggestions, recently used folders first.
-- **←** goes back to the previous file, undoing its move.
-- **→**, or **Enter** on an empty prompt, skips the file.
+- **←** (empty prompt) goes back to the previous file, undoing its move.
+- **→** or **Enter** (empty prompt) skips the file.
 - **Ctrl+R** renames the highlighted folder.
 - **Ctrl+C** or **Esc** quits.
 
