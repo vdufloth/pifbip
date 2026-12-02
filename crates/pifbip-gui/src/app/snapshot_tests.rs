@@ -14,6 +14,7 @@ use pifbip_core::location::Location;
 use pifbip_core::{FileStatus, SortSession};
 
 use super::message::{Endpoint, KeyPress, Message, Mode, SetupMsg, SortMsg};
+use super::rename::RENAME_INPUT_ID;
 use super::setup::{Probe, SetupForm};
 use super::sorting::{PROMPT_ID, PreviewSlot, Sorting};
 use super::{App, Flags, done_view, lang_view, setup_view, sorting_view};
@@ -370,4 +371,81 @@ fn suggestion_window_follows_the_selection() {
     sorting.suggestions.truncate(3);
     sorting.selected = 0;
     assert_eq!(sorting.suggestion_window(), 0..3);
+}
+
+/// Ctrl+R opens the dialog on the highlighted folder; typing the new name
+/// through the real widget and pressing Enter renames it on disk, and the
+/// prompt follows the new name.
+#[test]
+fn ctrl_r_renames_the_selected_folder() {
+    let (_src, dst, mut sorting) = sorting_fixture();
+    let _ = sorting.on_key(KeyPress::Down); // "vac" → vacation-2025
+    let selected = sorting.suggestions[sorting.selected].clone();
+    let _ = sorting.on_key(KeyPress::CtrlR);
+    assert_eq!(sorting.rename.as_ref().unwrap().current, selected);
+    render("5-rename", sorting_view::view(&sorting, Lang::En.texts()));
+
+    let _ = sorting.update(SortMsg::RenameInput(String::new()));
+    let messages: Vec<Message> = {
+        let mut ui = Simulator::with_size(
+            theme::settings(),
+            WINDOW,
+            sorting_view::view(&sorting, Lang::En.texts()),
+        );
+        ui.click(RENAME_INPUT_ID)
+            .expect("rename input is on screen");
+        ui.typewrite("trip-2025");
+        ui.tap_key(Key::Named(Named::Enter));
+        ui.into_messages().collect()
+    };
+    let mut submitted = false;
+    for message in messages {
+        match message {
+            Message::Sort(SortMsg::SubmitRename) => submitted = true,
+            Message::Sort(msg) => drop(sorting.update(msg)),
+            _ => {}
+        }
+    }
+    assert!(submitted, "Enter in the dialog must submit");
+
+    let result = rename_now(&sorting, &selected, "trip-2025");
+    let _ = sorting.update(SortMsg::Renamed(result));
+    assert!(sorting.rename.is_none(), "dialog closes after a rename");
+    assert!(dst.path().join("trip-2025").is_dir());
+    assert!(!dst.path().join(&selected).exists());
+    assert!(sorting.snapshot.listing.contains(&"trip-2025".to_string()));
+}
+
+/// A refused name keeps the dialog open with the reason; Esc closes it
+/// without leaving the sorting screen, and Ctrl+R with nothing selected
+/// only explains why.
+#[test]
+fn rename_errors_stay_in_the_dialog() {
+    let (mut app, _) = App::new(Flags::default());
+    let _ = app.update(Message::PickLanguage(Lang::En));
+    let (_src, dst, mut sorting) = sorting_fixture();
+    let _ = sorting.on_key(KeyPress::CtrlR);
+    let current = sorting.rename.as_ref().unwrap().current.clone();
+    let result = rename_now(&sorting, &current, "invoices");
+    let _ = sorting.update(SortMsg::Renamed(result));
+    let dialog = sorting.rename.as_ref().expect("dialog stays open");
+    assert!(dialog.error.as_deref().unwrap().contains("already exists"));
+    assert!(dst.path().join(&current).is_dir());
+
+    app.sorting = Some(sorting);
+    let _ = app.update(Message::Key(KeyPress::Escape));
+    let sorting = app.sorting.as_mut().expect("Esc only closes the dialog");
+    assert!(sorting.rename.is_none());
+
+    let _ = sorting.update(SortMsg::InputChanged("zzz-no-match".into()));
+    let _ = sorting.on_key(KeyPress::CtrlR);
+    assert!(sorting.rename.is_none());
+    assert_eq!(sorting.status, super::sorting::Status::NothingToRename);
+}
+
+/// Run the rename the dialog would start, synchronously.
+fn rename_now(sorting: &Sorting, old: &str, new: &str) -> Result<Snapshot, String> {
+    let mut session = sorting.session.lock()?;
+    session.rename_subdir(old, new).map_err(|e| e.to_string())?;
+    Ok(Snapshot::of(&session))
 }

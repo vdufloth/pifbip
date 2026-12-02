@@ -329,3 +329,16 @@ fn failed_nested_create_removes_the_levels_it_made() {
     assert!(!dst.path().join("photos").exists(), "partial level removed");
     assert!(src.path().join("a.txt").exists());
 }
+
+#[test]
+fn rename_refuses_an_existing_name() {
+    let (_src, dst, mut s) = local_session(&["a.txt"]);
+    fs::create_dir(dst.path().join("old")).unwrap();
+    fs::create_dir(dst.path().join("taken")).unwrap();
+    s.refresh_subdirs().unwrap();
+
+    let err = s.rename_subdir("old", "taken").unwrap_err();
+
+    assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+    assert!(dst.path().join("old").is_dir(), "nothing was moved");
+}

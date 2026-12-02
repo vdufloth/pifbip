@@ -3,13 +3,14 @@
 
 use iced::widget::text::Wrapping;
 use iced::widget::{
-    Space, button, column, container, image, progress_bar, row, scrollable, text, text_input,
+    Space, button, column, container, image, progress_bar, row, scrollable, stack, text, text_input,
 };
 use iced::{Alignment, ContentFit, Element, Length};
 
 use pifbip_core::{FileStatus, Outcome};
 
 use super::message::{Message, SortMsg};
+use super::rename_view;
 use super::sorting::{
     FILE_LIST_ID, PROMPT_ID, PreviewSlot, ROW_HEIGHT, Sorting, Status, VISIBLE_SUGGESTIONS,
 };
@@ -34,10 +35,13 @@ pub fn view<'a>(sorting: &'a Sorting, t: &'static Texts) -> Element<'a, Message>
     let panes = row![file_list(sorting, t), preview_pane(sorting, t)]
         .spacing(12)
         .height(Length::Fill);
-    container(column![header(sorting, t), panes, prompt(sorting, t)].spacing(12))
+    let screen = container(column![header(sorting, t), panes, prompt(sorting, t)].spacing(12))
         .padding(14)
-        .style(theme::root)
-        .into()
+        .style(theme::root);
+    match &sorting.rename {
+        Some(dialog) => stack![screen, rename_view::view(dialog, t)].into(),
+        None => screen.into(),
+    }
 }
 
 fn header<'a>(sorting: &'a Sorting, t: &'static Texts) -> Element<'a, Message> {
@@ -300,6 +304,8 @@ fn status_text<'a>(status: &'a Status, t: &'static Texts) -> Element<'a, Message
             body(format!("✗ {reason}"), theme::PRIMARY)
         }
         Status::Done(outcome) => body(outcome_text(outcome, t), theme::TEXT),
+        Status::NothingToRename => body(t.nothing_to_rename, theme::PRIMARY),
+        Status::Renamed { from, to } => body((t.renamed)(from, to), theme::TEXT),
     }
 }
 
@@ -326,6 +332,7 @@ fn hints<'a>(t: &'static Texts) -> Element<'a, Message> {
             ("↑↓", t.hint_select),
             ("CTRL+S|→", t.hint_skip),
             ("CTRL+Z|←", t.hint_back),
+            ("CTRL+R", t.hint_rename),
             ("ESC", t.hint_return_to_setup),
         ],
         t,

@@ -96,6 +96,7 @@ pifbip-gui ~/Downloads nas:/srv/photos/sorted -d 1
 | **↑ / ↓** | Select a suggestion |
 | **Ctrl+S** or **→** (empty prompt) | Skip |
 | **Ctrl+Z** or **←** (empty prompt) | Back one file, undoing its move |
+| **Ctrl+R** | Rename the highlighted destination folder: a dialog shows its current name with an edit for the new one (Enter renames, Esc cancels) |
 | **Esc** | Return to the setup screen |
 | any letter | Typed into **MOVE TO**, even if it lost focus |
 

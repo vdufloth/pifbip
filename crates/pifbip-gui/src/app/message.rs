@@ -6,7 +6,7 @@ use iced::window;
 
 use crate::i18n::Lang;
 use crate::preview::PreviewResult;
-use crate::worker::{OpResult, OpenResult};
+use crate::worker::{OpResult, OpenResult, Snapshot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Endpoint {
@@ -48,6 +48,11 @@ pub enum SortMsg {
         height: f32,
     },
     VideoTick,
+    RenameInput(String),
+    /// Enter in the rename dialog.
+    SubmitRename,
+    /// The rename finished: the fresh snapshot, or why it failed.
+    Renamed(Result<Snapshot, String>),
 }
 
 /// Keys the app reacts to globally (outside of text editing).
@@ -62,6 +67,7 @@ pub enum KeyPress {
     Enter,
     CtrlS,
     CtrlZ,
+    CtrlR,
     /// A printable character no widget consumed, as typed (case kept):
     /// Done-screen shortcuts, or text for the MOVE TO prompt when it lost
     /// focus.
@@ -102,6 +108,7 @@ pub fn key_listener(event: iced::Event, status: Status, _window: window::Id) -> 
     let press = match (key.as_ref(), modifiers.command()) {
         (Key::Character("s"), true) => KeyPress::CtrlS,
         (Key::Character("z"), true) => KeyPress::CtrlZ,
+        (Key::Character("r"), true) => KeyPress::CtrlR,
         (Key::Named(named), _) => named_key(named)?,
         // Characters typed into an input are captured; only free ones count.
         (Key::Character(_), false) if status == Status::Ignored => {

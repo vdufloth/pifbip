@@ -10,9 +10,12 @@ use pifbip_core::Outcome;
 use pifbip_core::suggest::rank_subdirs;
 
 use super::message::{KeyPress, Message, SortMsg};
+use super::rename::{RENAME_INPUT_ID, RenameDialog};
 use crate::preview::{self, Preview, PreviewBody, PreviewResult};
 use crate::video::VideoStream;
 use crate::worker::{self, OpResult, SessionOp, SessionRef, Snapshot};
+
+type RenameResult = Result<Snapshot, String>;
 
 /// Fixed height of a file-list row, so the list can be scrolled by index.
 pub const ROW_HEIGHT: f32 = 24.0;
@@ -36,6 +39,12 @@ pub enum Status {
     Idle,
     Working,
     Done(Outcome),
+    /// Ctrl+R with no existing folder selected.
+    NothingToRename,
+    Renamed {
+        from: String,
+        to: String,
+    },
     /// The operation could not run at all (e.g. a crashed worker).
     Failed(String),
 }
@@ -62,6 +71,8 @@ pub struct Sorting {
     /// A session operation is running; new ones are ignored until it ends.
     pub busy: bool,
     pub preview: PreviewSlot,
+    /// The Ctrl+R dialog, while open; it takes every key.
+    pub rename: Option<RenameDialog>,
     /// File-list scroll offset and visible height (px), to draw only the
     /// rows in view: thousands of rows would otherwise be laid out per frame.
     list_offset: f32,
@@ -79,6 +90,7 @@ impl Sorting {
             status: Status::Idle,
             busy: false,
             preview: PreviewSlot::Loading,
+            rename: None,
             list_offset: 0.0,
             list_height: DEFAULT_LIST_HEIGHT,
         };
@@ -103,11 +115,17 @@ impl Sorting {
                 self.list_offset = offset;
                 self.list_height = height;
             }
+            SortMsg::RenameInput(text) => self.edit_rename(text),
+            SortMsg::SubmitRename => return self.submit_rename(),
+            SortMsg::Renamed(result) => return self.renamed(result),
         }
         Task::none()
     }
 
     pub fn on_key(&mut self, key: KeyPress) -> Task<Message> {
+        if self.rename.is_some() {
+            return self.on_rename_key(key);
+        }
         match key {
             KeyPress::Up => self.selected = self.selected.saturating_sub(1),
             KeyPress::Down => self.select_next(),
@@ -116,6 +134,7 @@ impl Sorting {
             KeyPress::Right if self.input.is_empty() => return self.request(SessionOp::Skip),
             KeyPress::CtrlS => return self.request(SessionOp::Skip),
             KeyPress::CtrlZ => return self.request(SessionOp::Back),
+            KeyPress::CtrlR => return self.open_rename(),
             KeyPress::Letter(c) => return self.type_into_prompt(c),
             _ => {}
         }
@@ -127,10 +146,7 @@ impl Sorting {
     /// prompt takes focus again.
     fn type_into_prompt(&mut self, typed: char) -> Task<Message> {
         self.set_input(format!("{}{typed}", self.input));
-        Task::batch([
-            operation::focus(PROMPT_ID),
-            operation::move_cursor_to_end(PROMPT_ID),
-        ])
+        focus_end(PROMPT_ID)
     }
 
     fn select_next(&mut self) {
@@ -150,10 +166,7 @@ impl Sorting {
         if let Some(choice) = self.suggestions.get(index).cloned() {
             self.set_input(choice);
         }
-        Task::batch([
-            operation::focus(PROMPT_ID),
-            operation::move_cursor_to_end(PROMPT_ID),
-        ])
+        focus_end(PROMPT_ID)
     }
 
     fn submit(&mut self) -> Task<Message> {
@@ -221,6 +234,91 @@ impl Sorting {
         )
     }
 
+    /// Keys while the rename dialog is open. Enter comes from the input's
+    /// own submit, so it is not handled here (it would submit twice).
+    fn on_rename_key(&mut self, key: KeyPress) -> Task<Message> {
+        match key {
+            KeyPress::Escape => self.close_rename(),
+            KeyPress::Letter(typed) => {
+                // Typing lands in the dialog even if its input lost focus.
+                let text = self.rename.as_ref().map(|d| format!("{}{typed}", d.input));
+                self.edit_rename(text.unwrap_or_default());
+                focus_end(RENAME_INPUT_ID)
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// The highlighted suggestion: suggestions only list folders that
+    /// already exist in the destination.
+    fn rename_target(&self) -> Option<String> {
+        self.suggestions.get(self.selected).cloned()
+    }
+
+    fn open_rename(&mut self) -> Task<Message> {
+        if self.busy {
+            return Task::none();
+        }
+        let Some(current) = self.rename_target() else {
+            self.status = Status::NothingToRename;
+            return Task::none();
+        };
+        self.rename = Some(RenameDialog::open(current));
+        focus_end(RENAME_INPUT_ID)
+    }
+
+    fn edit_rename(&mut self, text: String) {
+        if let Some(dialog) = &mut self.rename {
+            dialog.input = text;
+            dialog.error = None;
+        }
+    }
+
+    fn submit_rename(&mut self) -> Task<Message> {
+        let Some(dialog) = &mut self.rename else {
+            return Task::none();
+        };
+        if dialog.busy {
+            return Task::none();
+        }
+        let Some(new) = dialog.wanted() else {
+            return self.close_rename();
+        };
+        dialog.busy = true;
+        worker::rename_folder(self.session.clone(), dialog.current.clone(), new)
+            .map(|result| Message::Sort(SortMsg::Renamed(result)))
+    }
+
+    fn renamed(&mut self, result: RenameResult) -> Task<Message> {
+        let Some(dialog) = &mut self.rename else {
+            return Task::none();
+        };
+        let snapshot = match result {
+            Ok(snapshot) => snapshot,
+            Err(reason) => {
+                dialog.busy = false;
+                dialog.error = Some(reason);
+                return focus_end(RENAME_INPUT_ID);
+            }
+        };
+        let (from, to) = (dialog.current.clone(), dialog.input.trim().to_string());
+        self.snapshot = snapshot;
+        // A prompt that named the old folder now names the new one.
+        let input = if self.input.trim() == from {
+            to.clone()
+        } else {
+            self.input.clone()
+        };
+        self.set_input(input);
+        self.status = Status::Renamed { from, to };
+        self.close_rename()
+    }
+
+    fn close_rename(&mut self) -> Task<Message> {
+        self.rename = None;
+        focus_end(PROMPT_ID)
+    }
+
     /// Indices of the suggestions to show: [`VISIBLE_SUGGESTIONS`] of them,
     /// scrolled just enough to keep the selected one in view.
     ///
@@ -282,4 +380,12 @@ impl Sorting {
             *frame = Some(latest);
         }
     }
+}
+
+/// Focus the text input `id` with the cursor after its text.
+fn focus_end(id: Id) -> Task<Message> {
+    Task::batch([
+        operation::focus(id.clone()),
+        operation::move_cursor_to_end(id),
+    ])
 }

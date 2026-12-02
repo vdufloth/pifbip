@@ -125,6 +125,20 @@ pub fn apply_op(session: &SessionRef, op: SessionOp) -> OpResult {
     Ok((outcome, Snapshot::of(&guard)))
 }
 
+/// Rename destination folder `old` to `new` on a background thread and
+/// return a fresh snapshot (the suggestion listing changes).
+pub fn rename_folder(
+    session: SessionRef,
+    old: String,
+    new: String,
+) -> Task<Result<Snapshot, String>> {
+    off_thread(move || {
+        let mut guard = session.lock()?;
+        guard.rename_subdir(&old, &new).map_err(|e| e.to_string())?;
+        Ok(Snapshot::of(&guard))
+    })
+}
+
 /// Connect to a location and count what the setup screen's TEST button
 /// reports: (files up to `depth`, immediate subfolders).
 pub fn probe(spec: LocationSpec, depth: u16) -> Task<Result<(usize, usize), String>> {

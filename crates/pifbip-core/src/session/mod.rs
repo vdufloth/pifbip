@@ -403,7 +403,18 @@ impl SortSession {
         for name in [old, new] {
             check_subfolder(name).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
         }
+        if old == new {
+            return Ok(());
+        }
         let root = &self.destination.root;
+        // Over ssh `mv` would move `old` *into* an existing `new`; refuse
+        // instead of merging folders by accident.
+        if self.destination.store.exists(&root.join(new))? {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("'{new}' already exists in the destination; choose another name"),
+            ));
+        }
         self.destination
             .store
             .rename(&root.join(old), &root.join(new))?;
