@@ -86,12 +86,21 @@ fn non_empty(input: &str) -> Result<&str, ParseLocationError> {
 }
 
 /// `host:path` when a colon appears before any slash (so `./a:b` stays local).
+/// On Windows `C:\Users` is a drive, not a host named `C`.
 fn split_remote(input: &str) -> Option<(&str, &str)> {
     let (host, path) = input.split_once(':')?;
-    if host.is_empty() || host.contains('/') {
+    if host.is_empty() || host.contains('/') || host.contains('\\') {
+        return None;
+    }
+    if cfg!(windows) && is_drive_letter(host) {
         return None;
     }
     Some((host, path))
+}
+
+/// A single ASCII letter, as in the `C` of `C:\Users`.
+fn is_drive_letter(host: &str) -> bool {
+    host.len() == 1 && host.chars().all(|c| c.is_ascii_alphabetic())
 }
 
 /// Reject hosts ssh would parse as options (`-oProxyCommand=…`) or that
@@ -163,6 +172,13 @@ mod tests {
             LocationSpec::parse("-oProxyCommand=x:/"),
             Err(ParseLocationError::BadHost("-oProxyCommand=x".into()))
         );
+    }
+
+    #[test]
+    fn single_letters_are_drive_letters() {
+        assert!(is_drive_letter("C"));
+        assert!(!is_drive_letter("nas"));
+        assert!(!is_drive_letter("1"));
     }
 
     #[test]

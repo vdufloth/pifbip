@@ -14,3 +14,7 @@ clap = { version = "4", features = ["derive"] }
 fuzzy-matcher = "0.3"
 mime_guess = "2"
 infer = "0.19"
+
+# Smaller downloads: drop debug symbols from release binaries.
+[profile.release]
+strip = true

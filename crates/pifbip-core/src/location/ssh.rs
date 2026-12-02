@@ -16,7 +16,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, Once, PoisonError};
 use super::Store;
 use super::shell;
 use crate::files::unique_id;
-use crate::paths::xdg_dir;
+use crate::paths::cache_dir;
 
 const DEFAULT_CONNECT_TIMEOUT_SECS: u32 = 10;
 
@@ -69,6 +69,14 @@ impl SshStore {
     /// Open a ControlMaster connection to `host` (anything `ssh` accepts:
     /// alias, `user@host`). Fails with ssh's own message on auth errors.
     pub fn connect(host: &str, options: SshOptions) -> io::Result<Self> {
+        // Windows' OpenSSH has no ControlMaster, which every operation here
+        // multiplexes over; say so instead of failing with a cryptic error.
+        if cfg!(windows) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("ssh {host}: SSH locations are not supported on Windows yet"),
+            ));
+        }
         static SWEEP: Once = Once::new();
         SWEEP.call_once(|| sweep_stale(&runtime_dir(), &cache_root(), &process_alive));
         let id = unique_id();
@@ -392,7 +400,7 @@ fn runtime_dir() -> PathBuf {
 }
 
 fn cache_root() -> PathBuf {
-    xdg_dir("XDG_CACHE_HOME", ".cache")
+    cache_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("pifbip")
 }

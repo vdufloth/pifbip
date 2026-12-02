@@ -20,6 +20,24 @@ pub fn xdg_dir(var: &str, fallback: &str) -> Option<PathBuf> {
         .or_else(|| home_dir().map(|home| home.join(fallback)))
 }
 
+/// Where per-user settings live: `$XDG_CONFIG_HOME` (else `~/.config`), or
+/// `%APPDATA%` on Windows.
+pub fn config_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return std::env::var_os("APPDATA").map(PathBuf::from);
+    }
+    xdg_dir("XDG_CONFIG_HOME", ".config")
+}
+
+/// Where disposable downloads live: `$XDG_CACHE_HOME` (else `~/.cache`), or
+/// `%LOCALAPPDATA%` on Windows.
+pub fn cache_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    }
+    xdg_dir("XDG_CACHE_HOME", ".cache")
+}
+
 /// Expand a leading `~` or `~/` to the home folder; other input is unchanged.
 pub fn expand_home(input: &str) -> PathBuf {
     match (input, home_dir()) {
