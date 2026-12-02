@@ -27,12 +27,15 @@ const DEFAULT_LIST_HEIGHT: f32 = 800.0;
 pub const FILE_LIST_ID: Id = Id::new("file-list");
 pub const PROMPT_ID: Id = Id::new("move-to-input");
 
-/// One-line feedback under the prompt.
+/// One-line feedback under the prompt. It records what happened, not the
+/// words, so the view can say it in the chosen language.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
     Idle,
-    Info(String),
-    Error(String),
+    Working,
+    Done(Outcome),
+    /// The operation could not run at all (e.g. a crashed worker).
+    Failed(String),
 }
 
 pub enum PreviewSlot {
@@ -164,7 +167,7 @@ impl Sorting {
             return Task::none();
         }
         self.busy = true;
-        self.status = Status::Info("working…".into());
+        self.status = Status::Working;
         worker::run_op(self.session.clone(), op)
             .map(|result| Message::Sort(SortMsg::OpDone(result)))
     }
@@ -173,12 +176,12 @@ impl Sorting {
         self.busy = false;
         match result {
             Ok((outcome, snapshot)) => {
-                self.status = describe(&outcome);
+                self.status = Status::Done(outcome);
                 self.snapshot = snapshot;
                 self.after_change()
             }
             Err(reason) => {
-                self.status = Status::Error(reason);
+                self.status = Status::Failed(reason);
                 Task::none()
             }
         }
@@ -264,19 +267,5 @@ impl Sorting {
         if let Some(latest) = video.take_frame() {
             *frame = Some(latest);
         }
-    }
-}
-
-fn describe(outcome: &Outcome) -> Status {
-    match outcome {
-        Outcome::Moved {
-            subfolder,
-            dest_name,
-        } => Status::Info(format!("moved ▶ {subfolder}/{dest_name}")),
-        Outcome::Skipped => Status::Info("skipped".into()),
-        Outcome::Undone => Status::Info("undone".into()),
-        Outcome::MoveError(e) => Status::Error(e.clone()),
-        Outcome::AtStart => Status::Info("already at the first file".into()),
-        Outcome::Done => Status::Idle,
     }
 }

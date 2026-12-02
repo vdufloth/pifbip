@@ -4,6 +4,7 @@ use iced::event::Status;
 use iced::keyboard::{self, Key, key::Named};
 use iced::window;
 
+use crate::i18n::Lang;
 use crate::preview::PreviewResult;
 use crate::worker::{OpResult, OpenResult};
 
@@ -25,7 +26,8 @@ pub enum SetupMsg {
     SetMode(Endpoint, Mode),
     Browse(Endpoint),
     Test(Endpoint),
-    Tested(Endpoint, Result<String, String>),
+    /// TEST result: (files, folders) found, or why it failed.
+    Tested(Endpoint, Result<(usize, usize), String>),
     DepthDown,
     DepthUp,
 }
@@ -68,6 +70,12 @@ pub enum KeyPress {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// Highlight a language on the language screen (←/→).
+    HighlightLanguage(Lang),
+    /// Use this language and continue to setup (Enter or a click).
+    PickLanguage(Lang),
+    /// Reopen the language screen from setup.
+    ChooseLanguage,
     Setup(SetupMsg),
     Start,
     Opened(OpenResult),

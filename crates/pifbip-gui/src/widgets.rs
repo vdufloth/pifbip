@@ -5,9 +5,16 @@ use iced::widget::{Space, button, center, column, container, opaque, row, svg, t
 use iced::{Alignment, Color, Element, Length};
 
 use crate::app::message::Message;
+use crate::i18n::{Lang, Texts};
 use crate::theme;
 
 const WORDMARK_SVG: &[u8] = include_bytes!("../assets/pifbip-wordmark.svg");
+const FLAG_US_SVG: &[u8] = include_bytes!("../assets/flag-us.svg");
+const FLAG_BR_SVG: &[u8] = include_bytes!("../assets/flag-br.svg");
+/// Flags are drawn on a 28×18 pixel grid.
+const FLAG_ASPECT: f32 = 28.0 / 18.0;
+/// Height of the small flag button on the setup screen.
+const FLAG_BUTTON_HEIGHT: f32 = 18.0;
 
 /// Bold label and button text size.
 pub const LABEL_SIZE: u32 = 13;
@@ -49,6 +56,28 @@ pub fn wordmark<'a>(height: f32) -> Element<'a, Message> {
     svg(svg::Handle::from_memory(WORDMARK_SVG))
         .width(Length::Fixed(height * WORDMARK_ASPECT))
         .height(Length::Fixed(height))
+        .into()
+}
+
+/// The 8-bit flag of `lang` at `height` px: USA for English, Brazil for
+/// Brazilian Portuguese.
+pub fn flag<'a>(lang: Lang, height: f32) -> Element<'a, Message> {
+    let bytes = match lang {
+        Lang::En => FLAG_US_SVG,
+        Lang::PtBr => FLAG_BR_SVG,
+    };
+    svg(svg::Handle::from_memory(bytes))
+        .width(Length::Fixed(height * FLAG_ASPECT))
+        .height(Length::Fixed(height))
+        .into()
+}
+
+/// Small flag of the current language; opens the language screen.
+pub fn flag_button<'a>(lang: Lang) -> Element<'a, Message> {
+    button(flag(lang, FLAG_BUTTON_HEIGHT))
+        .padding([4, 6])
+        .on_press(Message::ChooseLanguage)
+        .style(theme::neutral_button)
         .into()
 }
 
@@ -106,15 +135,15 @@ pub fn with_close_bar<'a>(content: Element<'a, Message>) -> Element<'a, Message>
 }
 
 /// `[ENTER] move  [CTRL+S] or [→] skip …` — keys in brand color, actions
-/// muted. Alternative keys are written `"CTRL+S or →"` and each gets its own
-/// brackets, so only real keys are highlighted.
-pub fn key_hints<'a>(hints: &[(&str, &str)]) -> Element<'a, Message> {
+/// muted. Alternative keys are written `"CTRL+S|→"`; each gets its own
+/// brackets, joined by the translated "or".
+pub fn key_hints<'a>(hints: &[(&str, &str)], t: &'static Texts) -> Element<'a, Message> {
     let mut line = row![].spacing(18).align_y(Alignment::Center);
     for (keys, action) in hints {
         let mut hint = row![].spacing(6);
-        for (position, key) in keys.split(" or ").enumerate() {
+        for (position, key) in keys.split('|').enumerate() {
             if position > 0 {
-                hint = hint.push(body("or", theme::MUTED));
+                hint = hint.push(body(t.or, theme::MUTED));
             }
             hint = hint.push(body(format!("[{key}]"), theme::PRIMARY));
         }
@@ -146,24 +175,24 @@ pub fn modal<'a>(content: Element<'a, Message>, alert: bool) -> Element<'a, Mess
 }
 
 /// "CONNECTING TO nas …" box.
-pub fn connecting_modal<'a>(target: &str) -> Element<'a, Message> {
+pub fn connecting_modal<'a>(target: &str, t: &'static Texts) -> Element<'a, Message> {
     let content = column![
-        caps_label(&format!("connecting to {target} …"), theme::TEXT),
-        body("ssh handshake, then scanning folders", theme::MUTED),
+        caps_label(&(t.connecting_to)(target), theme::TEXT),
+        body(t.connecting_detail, theme::MUTED),
     ]
     .spacing(14);
     modal(content.into(), false)
 }
 
 /// "✗ SSH ERROR" box with the reason and how to dismiss it.
-pub fn error_modal<'a>(reason: &str) -> Element<'a, Message> {
+pub fn error_modal<'a>(reason: &str, t: &'static Texts) -> Element<'a, Message> {
     let content = column![
-        caps_label("✗ cannot start", theme::PRIMARY),
+        caps_label(t.cannot_start, theme::PRIMARY),
         body(reason.to_string(), theme::TEXT),
-        body("check the path, ssh-agent and ~/.ssh/config", theme::MUTED),
+        body(t.cannot_start_hint, theme::MUTED),
         row![
             Space::new().width(Length::Fill),
-            neutral_button("[enter] back", Message::DismissOverlay)
+            neutral_button(t.dismiss, Message::DismissOverlay)
         ],
     ]
     .spacing(14);

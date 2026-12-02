@@ -7,10 +7,11 @@ use iced::widget::{
 };
 use iced::{Alignment, ContentFit, Element, Length};
 
-use pifbip_core::FileStatus;
+use pifbip_core::{FileStatus, Outcome};
 
 use super::message::{Message, SortMsg};
 use super::sorting::{FILE_LIST_ID, PROMPT_ID, PreviewSlot, ROW_HEIGHT, Sorting, Status};
+use crate::i18n::Texts;
 use crate::preview::PreviewBody;
 use crate::theme;
 use crate::widgets::{
@@ -23,19 +24,19 @@ const SCROLLBAR_GAP: f32 = 6.0;
 const MAX_SUGGESTIONS: usize = 5;
 const PROGRESS_HEIGHT: f32 = 8.0;
 /// Longest origin/destination label shown in the header before eliding.
-const ROUTE_LABEL_CHARS: usize = 44;
+const ROUTE_LABEL_CHARS: usize = 36;
 
-pub fn view(sorting: &Sorting) -> Element<'_, Message> {
-    let panes = row![file_list(sorting), preview_pane(sorting)]
+pub fn view<'a>(sorting: &'a Sorting, t: &'static Texts) -> Element<'a, Message> {
+    let panes = row![file_list(sorting, t), preview_pane(sorting, t)]
         .spacing(12)
         .height(Length::Fill);
-    container(column![header(sorting), panes, prompt(sorting)].spacing(12))
+    container(column![header(sorting, t), panes, prompt(sorting, t)].spacing(12))
         .padding(14)
         .style(theme::root)
         .into()
 }
 
-fn header(sorting: &Sorting) -> Element<'_, Message> {
+fn header<'a>(sorting: &'a Sorting, t: &'static Texts) -> Element<'a, Message> {
     let snap = &sorting.snapshot;
     let p = snap.progress;
     let route = text(format!(
@@ -45,14 +46,15 @@ fn header(sorting: &Sorting) -> Element<'_, Message> {
     ))
     .size(BODY_SIZE)
     .color(theme::TEXT)
-    .wrapping(Wrapping::None)
-    .width(Length::Fill);
+    .wrapping(Wrapping::None);
+    // Clipped, so a long route can never draw over the counter beside it.
+    let route = container(route).width(Length::Fill).clip(true);
     let position = text(format!("{} / {}", (p.index + 1).min(p.total), p.total))
         .font(theme::LABEL_FONT)
         .size(LABEL_SIZE)
         .color(theme::PRIMARY)
         .wrapping(Wrapping::None);
-    let back = neutral_button("◀ return [esc]", Message::ToSetup);
+    let back = neutral_button(t.return_to_setup_button, Message::ToSetup);
     let top = row![back, wordmark(20.0), route, position, close_button()]
         .spacing(18)
         .align_y(Alignment::Center);
@@ -61,10 +63,7 @@ fn header(sorting: &Sorting) -> Element<'_, Message> {
     let bar = progress_bar(0.0..=p.total.max(1) as f32, done)
         .girth(PROGRESS_HEIGHT)
         .style(theme::progress);
-    let counts = body(
-        format!("moved {} · skipped {}", p.moved, p.skipped),
-        theme::MUTED,
-    );
+    let counts = body((t.counts)(p.moved, p.skipped), theme::MUTED);
     column![
         top,
         row![bar, counts].spacing(14).align_y(Alignment::Center)
@@ -73,7 +72,7 @@ fn header(sorting: &Sorting) -> Element<'_, Message> {
     .into()
 }
 
-fn file_list(sorting: &Sorting) -> Element<'_, Message> {
+fn file_list<'a>(sorting: &'a Sorting, t: &'static Texts) -> Element<'a, Message> {
     let snap = &sorting.snapshot;
     let shown = sorting.visible_rows();
     let hidden_below = snap.names.len() - shown.end;
@@ -85,6 +84,7 @@ fn file_list(sorting: &Sorting) -> Element<'_, Message> {
             &snap.names[index],
             snap.statuses[index],
             index == snap.progress.index,
+            t,
         ));
     }
     rows = rows.push(row_spacer(hidden_below));
@@ -101,7 +101,7 @@ fn file_list(sorting: &Sorting) -> Element<'_, Message> {
                 height: viewport.bounds().height,
             })
         });
-    container(column![caps_label("files", theme::MUTED), list].spacing(10))
+    container(column![caps_label(t.files, theme::MUTED), list].spacing(10))
         .padding(10)
         .width(Length::Fixed(LIST_WIDTH))
         .height(Length::Fill)
@@ -116,11 +116,16 @@ fn row_spacer<'a>(rows: usize) -> Element<'a, Message> {
         .into()
 }
 
-fn file_row(name: &str, status: FileStatus, current: bool) -> Element<'_, Message> {
+fn file_row<'a>(
+    name: &'a str,
+    status: FileStatus,
+    current: bool,
+    t: &'static Texts,
+) -> Element<'a, Message> {
     let (marker, name_color, tag) = match (current, status) {
         (true, _) => ("▶", theme::TEXT, ""),
-        (false, FileStatus::Moved) => (" ", theme::MUTED, "moved"),
-        (false, FileStatus::Skipped) => (" ", theme::MUTED, "skipped"),
+        (false, FileStatus::Moved) => (" ", theme::MUTED, t.tag_moved),
+        (false, FileStatus::Skipped) => (" ", theme::MUTED, t.tag_skipped),
         (false, FileStatus::Pending) => (" ", theme::TEXT, ""),
     };
     let line = row![
@@ -148,12 +153,12 @@ fn file_row(name: &str, status: FileStatus, current: bool) -> Element<'_, Messag
     }
 }
 
-fn preview_pane(sorting: &Sorting) -> Element<'_, Message> {
+fn preview_pane<'a>(sorting: &'a Sorting, t: &'static Texts) -> Element<'a, Message> {
     let (content, caption) = match &sorting.preview {
-        PreviewSlot::Loading => (body("⇣ loading preview…", theme::MUTED), String::new()),
+        PreviewSlot::Loading => (body(t.loading_preview, theme::MUTED), String::new()),
         PreviewSlot::Failed(reason) => (body(format!("✗ {reason}"), theme::PRIMARY), String::new()),
         PreviewSlot::Ready { preview, frame, .. } => (
-            preview_body(&preview.body, frame.as_ref(), &preview.caption),
+            preview_body(&preview.body, frame.as_ref(), &preview.caption, t),
             preview.caption.clone(),
         ),
     };
@@ -176,13 +181,14 @@ fn preview_body<'a>(
     preview: &'a PreviewBody,
     frame: Option<&image::Handle>,
     caption: &str,
+    t: &'static Texts,
 ) -> Element<'a, Message> {
     match preview {
         PreviewBody::Image(path) => fitted(image::Handle::from_path(path)),
         PreviewBody::Pdf(page) => fitted(page.clone()),
         PreviewBody::Video(_) => match frame {
             Some(frame) => fitted(frame.clone()),
-            None => body("starting video…", theme::MUTED),
+            None => body(t.starting_video, theme::MUTED),
         },
         PreviewBody::Text(content) => scrollable(
             text(content.as_str())
@@ -193,7 +199,7 @@ fn preview_body<'a>(
         .height(Length::Fill)
         .into(),
         PreviewBody::Other => column![
-            caps_label("no preview", theme::MUTED),
+            caps_label(t.no_preview, theme::MUTED),
             body(caption.to_string(), theme::TEXT)
         ]
         .spacing(12)
@@ -211,23 +217,23 @@ fn fitted<'a>(handle: image::Handle) -> Element<'a, Message> {
         .into()
 }
 
-fn prompt(sorting: &Sorting) -> Element<'_, Message> {
-    let input = text_input("type a folder name (empty = skip)", &sorting.input)
+fn prompt<'a>(sorting: &'a Sorting, t: &'static Texts) -> Element<'a, Message> {
+    let input = text_input(t.prompt_placeholder, &sorting.input)
         .id(PROMPT_ID)
         .on_input(|value| Message::Sort(SortMsg::InputChanged(value)))
         .on_submit(Message::Sort(SortMsg::Submit))
         .size(BODY_SIZE)
         .padding([6, 10])
         .style(theme::input);
-    let line = row![caps_label("move to ▶", theme::PRIMARY), input,]
+    let line = row![caps_label(t.move_to, theme::PRIMARY), input]
         .spacing(10)
         .align_y(Alignment::Center);
 
     let content = column![
         line,
-        suggestions(sorting),
-        status_line(&sorting.status),
-        hints()
+        suggestions(sorting, t),
+        status_line(&sorting.status, t),
+        hints(t)
     ]
     .spacing(8);
     container(content)
@@ -237,7 +243,7 @@ fn prompt(sorting: &Sorting) -> Element<'_, Message> {
         .into()
 }
 
-fn suggestions(sorting: &Sorting) -> Element<'_, Message> {
+fn suggestions<'a>(sorting: &'a Sorting, t: &'static Texts) -> Element<'a, Message> {
     let mut list = column![];
     for (index, name) in sorting.suggestions.iter().take(MAX_SUGGESTIONS).enumerate() {
         let selected = index == sorting.selected;
@@ -252,32 +258,52 @@ fn suggestions(sorting: &Sorting) -> Element<'_, Message> {
     }
     let hidden = sorting.suggestions.len().saturating_sub(MAX_SUGGESTIONS);
     if hidden > 0 {
-        list = list.push(body(
-            format!("  … {hidden} more, keep typing"),
-            theme::MUTED,
-        ));
+        list = list.push(body((t.more_matches)(hidden), theme::MUTED));
     }
     if sorting.suggestions.is_empty() && !sorting.input.trim().is_empty() {
-        list = list.push(body("  new folder will be created", theme::MUTED));
+        list = list.push(body(t.new_folder, theme::MUTED));
     }
     list.into()
 }
 
-fn status_line(status: &Status) -> Element<'_, Message> {
+fn status_line<'a>(status: &'a Status, t: &'static Texts) -> Element<'a, Message> {
     match status {
-        Status::Idle => Space::new().height(Length::Fixed(4.0)).into(),
-        Status::Info(message) => body(message.as_str(), theme::TEXT),
-        Status::Error(reason) => body(format!("✗ {reason}"), theme::PRIMARY),
+        Status::Idle | Status::Done(Outcome::Done) => {
+            Space::new().height(Length::Fixed(4.0)).into()
+        }
+        Status::Working => body(t.working, theme::TEXT),
+        Status::Done(Outcome::MoveError(reason)) | Status::Failed(reason) => {
+            body(format!("✗ {reason}"), theme::PRIMARY)
+        }
+        Status::Done(outcome) => body(outcome_text(outcome, t), theme::TEXT),
     }
 }
 
-fn hints<'a>() -> Element<'a, Message> {
-    key_hints(&[
-        ("ENTER", "move"),
-        ("TAB", "complete"),
-        ("↑↓", "select"),
-        ("CTRL+S or →", "skip"),
-        ("CTRL+Z or ←", "back"),
-        ("ESC", "return to setup"),
-    ])
+/// What a finished operation says, e.g. `moved ▶ photos/a.jpg`.
+fn outcome_text(outcome: &Outcome, t: &'static Texts) -> String {
+    match outcome {
+        Outcome::Moved {
+            subfolder,
+            dest_name,
+        } => (t.moved_to)(subfolder, dest_name),
+        Outcome::Skipped => t.skipped.to_string(),
+        Outcome::Undone => t.undone.to_string(),
+        Outcome::AtStart => t.at_start.to_string(),
+        Outcome::MoveError(reason) => reason.clone(),
+        Outcome::Done => String::new(),
+    }
+}
+
+fn hints<'a>(t: &'static Texts) -> Element<'a, Message> {
+    key_hints(
+        &[
+            ("ENTER", t.hint_move),
+            ("TAB", t.hint_complete),
+            ("↑↓", t.hint_select),
+            ("CTRL+S|→", t.hint_skip),
+            ("CTRL+Z|←", t.hint_back),
+            ("ESC", t.hint_return_to_setup),
+        ],
+        t,
+    )
 }

@@ -159,6 +159,15 @@ pub fn toggle(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style 
     }
 }
 
+/// Language card: brand border and pixel shadow when highlighted.
+pub fn card(highlighted: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| match (highlighted, status) {
+        (true, _) => pixel_button(SURFACE, TEXT, PRIMARY, true),
+        (false, button::Status::Hovered) => pixel_button(SURFACE, TEXT, MUTED, false),
+        (false, _) => pixel_button(SURFACE, TEXT, BORDER, false),
+    }
+}
+
 /// Suggestion row: dim brand when selected, flat otherwise.
 pub fn suggestion(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {

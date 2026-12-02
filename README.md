@@ -84,7 +84,8 @@ pifbip-gui                                   # or: mise run gui
 pifbip-gui ~/Downloads nas:/srv/photos/sorted -d 1
 ```
 
-1. **Setup** — choose the origin and destination. Each has a **LOCAL / SSH** toggle; typing `host:/path` switches to SSH automatically. **TEST** connects and counts files and folders; **BROWSE** opens the native folder picker (local only). The last values are remembered in `~/.config/pifbip/recent.toml`.
+0. **Language** — pick **English** or **Português (Brasil)** with ←/→ and Enter (or click a flag). Shown at every start with your last choice preselected; the flag at the top left of setup reopens it.
+1. **Setup** — choose the origin and destination. Each has a **LOCAL / SSH** toggle; typing `host:/path` switches to SSH automatically. **TEST** connects and counts files and folders; **BROWSE** opens the native folder picker (local only). The last values and the language are remembered in `~/.config/pifbip/recent.toml`.
 2. **Sorting** — the file list is on the left (moved/skipped files dimmed, current file marked ▶), the preview on the right. Type a folder in the **MOVE TO** prompt.
 3. **Done** — totals, with **BACK** to revisit the last file, **NEW SESSION**, or **QUIT**.
 
@@ -95,6 +96,10 @@ pifbip-gui ~/Downloads nas:/srv/photos/sorted -d 1
 | **↑ / ↓** | Select a suggestion |
 | **Ctrl+S** or **→** (empty prompt) | Skip |
 | **Ctrl+Z** or **←** (empty prompt) | Back one file, undoing its move |
+| **Esc** | Return to the setup screen |
+| any letter | Typed into **MOVE TO**, even if it lost focus |
+
+The **×** at the top right of every screen quits.
 
 ### SSH locations
 

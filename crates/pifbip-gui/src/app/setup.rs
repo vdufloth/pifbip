@@ -5,6 +5,7 @@ use iced::Task;
 use pifbip_core::LocationSpec;
 
 use super::message::{Endpoint, Message, Mode, SetupMsg};
+use crate::i18n::Texts;
 use crate::recent::Recent;
 use crate::worker;
 
@@ -15,7 +16,7 @@ const MAX_DEPTH: u16 = 9;
 pub enum Probe {
     Idle,
     Checking,
-    Ready(String),
+    Ready { files: usize, folders: usize },
     Failed(String),
 }
 
@@ -38,9 +39,9 @@ impl EndpointField {
     }
 
     /// Parse according to the selected mode.
-    pub fn spec(&self) -> Result<LocationSpec, String> {
+    pub fn spec(&self, t: &Texts) -> Result<LocationSpec, String> {
         match self.mode {
-            Mode::Local if self.input.trim().is_empty() => Err("choose a folder".into()),
+            Mode::Local if self.input.trim().is_empty() => Err(t.choose_folder.into()),
             Mode::Local => Ok(LocationSpec::parse_local(&self.input)),
             Mode::Ssh => LocationSpec::parse_ssh(&self.input).map_err(|e| e.to_string()),
         }
@@ -81,11 +82,13 @@ impl SetupForm {
         }
     }
 
-    pub fn to_recent(&self) -> Recent {
+    /// The values to remember; the language is the app's, not the form's.
+    pub fn to_recent(&self, lang: crate::i18n::Lang) -> Recent {
         Recent {
             origin: self.origin.input.clone(),
             destination: self.destination.input.clone(),
             depth: self.depth,
+            lang,
         }
     }
 
@@ -97,16 +100,19 @@ impl SetupForm {
     }
 
     /// Both specs, or a message naming the field that is wrong.
-    pub fn specs(&self) -> Result<(LocationSpec, LocationSpec), String> {
-        let origin = self.origin.spec().map_err(|e| format!("origin: {e}"))?;
+    pub fn specs(&self, t: &Texts) -> Result<(LocationSpec, LocationSpec), String> {
+        let origin = self
+            .origin
+            .spec(t)
+            .map_err(|e| format!("{}: {e}", t.origin))?;
         let destination = self
             .destination
-            .spec()
-            .map_err(|e| format!("destination: {e}"))?;
+            .spec(t)
+            .map_err(|e| format!("{}: {e}", t.destination))?;
         Ok((origin, destination))
     }
 
-    pub fn update(&mut self, message: SetupMsg) -> Task<Message> {
+    pub fn update(&mut self, message: SetupMsg, t: &Texts) -> Task<Message> {
         self.error = None;
         match message {
             SetupMsg::Input(endpoint, text) => self.field_mut(endpoint).set_input(text),
@@ -116,10 +122,10 @@ impl SetupForm {
                 field.probe = Probe::Idle;
             }
             SetupMsg::Browse(endpoint) => self.browse(endpoint),
-            SetupMsg::Test(endpoint) => return self.test(endpoint),
+            SetupMsg::Test(endpoint) => return self.test(endpoint, t),
             SetupMsg::Tested(endpoint, result) => {
                 self.field_mut(endpoint).probe = match result {
-                    Ok(summary) => Probe::Ready(summary),
+                    Ok((files, folders)) => Probe::Ready { files, folders },
                     Err(reason) => Probe::Failed(reason),
                 };
             }
@@ -139,10 +145,10 @@ impl SetupForm {
         field.set_input(folder.display().to_string());
     }
 
-    fn test(&mut self, endpoint: Endpoint) -> Task<Message> {
+    fn test(&mut self, endpoint: Endpoint, t: &Texts) -> Task<Message> {
         let depth = self.depth;
         let field = self.field_mut(endpoint);
-        let spec = match field.spec() {
+        let spec = match field.spec(t) {
             Ok(spec) => spec,
             Err(reason) => {
                 field.probe = Probe::Failed(reason);
@@ -158,6 +164,7 @@ impl SetupForm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::Lang;
 
     #[test]
     fn scp_style_input_prefills_ssh_mode() {
@@ -176,7 +183,12 @@ mod tests {
     fn ssh_mode_rejects_plain_paths() {
         let mut field = EndpointField::from_input("/tmp".into());
         field.mode = Mode::Ssh;
-        assert!(field.spec().unwrap_err().contains("not an SSH location"));
+        assert!(
+            field
+                .spec(Lang::En.texts())
+                .unwrap_err()
+                .contains("not an SSH location")
+        );
     }
 
     #[test]
@@ -185,17 +197,25 @@ mod tests {
             origin: "/tmp".into(),
             destination: String::new(),
             depth: 0,
+            lang: Lang::En,
         });
-        assert_eq!(form.specs().unwrap_err(), "destination: choose a folder");
+        assert_eq!(
+            form.specs(Lang::En.texts()).unwrap_err(),
+            "destination: choose a folder"
+        );
+        assert_eq!(
+            form.specs(Lang::PtBr.texts()).unwrap_err(),
+            "destino: escolha uma pasta"
+        );
     }
 
     #[test]
     fn depth_is_clamped() {
         let mut form = SetupForm::from_recent(Recent::default());
-        let _ = form.update(SetupMsg::DepthDown);
+        let _ = form.update(SetupMsg::DepthDown, Lang::En.texts());
         assert_eq!(form.depth, 0);
         for _ in 0..20 {
-            let _ = form.update(SetupMsg::DepthUp);
+            let _ = form.update(SetupMsg::DepthUp, Lang::En.texts());
         }
         assert_eq!(form.depth, MAX_DEPTH);
     }

@@ -125,9 +125,9 @@ pub fn apply_op(session: &SessionRef, op: SessionOp) -> OpResult {
     Ok((outcome, Snapshot::of(&guard)))
 }
 
-/// Connect to a location and summarise it for the setup screen's TEST button,
-/// e.g. `"214 files · 37 folders"`.
-pub fn probe(spec: LocationSpec, depth: u16) -> Task<Result<String, String>> {
+/// Connect to a location and count what the setup screen's TEST button
+/// reports: (files up to `depth`, immediate subfolders).
+pub fn probe(spec: LocationSpec, depth: u16) -> Task<Result<(usize, usize), String>> {
     off_thread(move || {
         let location = Location::open(&spec, &SshOptions::default()).map_err(|e| e.to_string())?;
         let store = &location.store;
@@ -137,7 +137,7 @@ pub fn probe(spec: LocationSpec, depth: u16) -> Task<Result<String, String>> {
         let folders = store
             .list_subdirs(&location.root)
             .map_err(|e| e.to_string())?;
-        Ok(format!("{} files · {} folders", files.len(), folders.len()))
+        Ok((files.len(), folders.len()))
     })
 }
 
