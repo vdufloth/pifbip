@@ -13,6 +13,7 @@ pub mod paths;
 pub mod pdf;
 pub mod session;
 pub mod suggest;
+mod tools;
 pub mod video;
 
 #[cfg(test)]

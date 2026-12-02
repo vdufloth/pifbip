@@ -1,5 +1,5 @@
-# Releases from master. release-please keeps a "release vX.Y.Z" PR open with
-# the version bump (Cargo.toml + Cargo.lock) and CHANGELOG.md, computed from
+# Releases from master. release-please keeps a "chore(master): release X.Y.Z"
+# PR open with the version bump (Cargo.toml + Cargo.lock) and CHANGELOG.md, from
 # Conventional Commit titles (feat: minor, fix: patch, feat!: major). Merging
 # that PR tags vX.Y.Z and publishes a GitHub Release; the build job then
 # attaches self-contained GUI downloads for Linux and Windows.
@@ -81,8 +81,14 @@ jobs:
           Copy-Item target/release/pifbip-gui.exe, README.md, LICENSE "dist/$name/"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
           $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $name.zip" | Out-File -Encoding ascii "dist/$name.zip.sha256"
+          # LF ending, so `sha256sum -c` on Linux/macOS reads the filename as-is.
+          [IO.File]::WriteAllText("dist/$name.zip.sha256", "$hash  $name.zip`n")
 
       - name: Attach to the GitHub Release
         shell: bash
-        run: gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.sha256 --clobber
+        # Each runner builds one archive type; nullglob drops the pattern that
+        # matches nothing instead of passing it to gh as a literal filename.
+        run: |
+          shopt -s nullglob
+          files=(dist/*.tar.gz dist/*.zip dist/*.sha256)
+          gh release upload "$TAG" "${files[@]}" --clobber
