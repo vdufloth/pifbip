@@ -13,7 +13,10 @@ use super::message::{Message, SortMsg};
 use super::sorting::{FILE_LIST_ID, PROMPT_ID, PreviewSlot, ROW_HEIGHT, Sorting, Status};
 use crate::preview::PreviewBody;
 use crate::theme;
-use crate::widgets::{BODY_SIZE, LABEL_SIZE, body, caps_label, elide_start, key_hints, wordmark};
+use crate::widgets::{
+    BODY_SIZE, LABEL_SIZE, body, caps_label, close_button, elide_start, key_hints, neutral_button,
+    wordmark,
+};
 
 const LIST_WIDTH: f32 = 340.0;
 const SCROLLBAR_GAP: f32 = 6.0;
@@ -49,7 +52,8 @@ fn header(sorting: &Sorting) -> Element<'_, Message> {
         .size(LABEL_SIZE)
         .color(theme::PRIMARY)
         .wrapping(Wrapping::None);
-    let top = row![wordmark(20.0), route, position]
+    let back = neutral_button("◀ return [esc]", Message::ToSetup);
+    let top = row![back, wordmark(20.0), route, position, close_button()]
         .spacing(18)
         .align_y(Alignment::Center);
 
@@ -148,8 +152,8 @@ fn preview_pane(sorting: &Sorting) -> Element<'_, Message> {
     let (content, caption) = match &sorting.preview {
         PreviewSlot::Loading => (body("⇣ loading preview…", theme::MUTED), String::new()),
         PreviewSlot::Failed(reason) => (body(format!("✗ {reason}"), theme::PRIMARY), String::new()),
-        PreviewSlot::Ready(preview) => (
-            preview_body(sorting, &preview.body, &preview.caption),
+        PreviewSlot::Ready { preview, frame, .. } => (
+            preview_body(&preview.body, frame.as_ref(), &preview.caption),
             preview.caption.clone(),
         ),
     };
@@ -169,13 +173,14 @@ fn preview_pane(sorting: &Sorting) -> Element<'_, Message> {
 }
 
 fn preview_body<'a>(
-    sorting: &'a Sorting,
     preview: &'a PreviewBody,
+    frame: Option<&image::Handle>,
     caption: &str,
 ) -> Element<'a, Message> {
     match preview {
-        PreviewBody::Image(path) | PreviewBody::Pdf(path) => fitted(image::Handle::from_path(path)),
-        PreviewBody::Video(_) => match &sorting.frame {
+        PreviewBody::Image(path) => fitted(image::Handle::from_path(path)),
+        PreviewBody::Pdf(page) => fitted(page.clone()),
+        PreviewBody::Video(_) => match frame {
             Some(frame) => fitted(frame.clone()),
             None => body("starting video…", theme::MUTED),
         },
@@ -273,5 +278,6 @@ fn hints<'a>() -> Element<'a, Message> {
         ("↑↓", "select"),
         ("CTRL+S or →", "skip"),
         ("CTRL+Z or ←", "back"),
+        ("ESC", "return to setup"),
     ])
 }

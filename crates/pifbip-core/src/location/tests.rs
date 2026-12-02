@@ -71,3 +71,18 @@ fn local_display_abbreviates_home() {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
     assert_eq!(LocalStore.display(&home.join("Downloads")), "~/Downloads");
 }
+
+#[test]
+fn open_pair_opens_both_and_names_the_failing_side() {
+    let src = tempfile::tempdir().unwrap();
+    let origin = LocationSpec::Local(src.path().into());
+    let missing = LocationSpec::Local(src.path().join("nope"));
+
+    let (o, d) = Location::open_pair(&origin, &origin, &SshOptions::default()).unwrap();
+    assert_eq!(o.root, d.root);
+
+    let err = Location::open_pair(&origin, &missing, &SshOptions::default())
+        .err()
+        .expect("missing destination must fail");
+    assert!(err.to_string().starts_with("destination: "), "{err}");
+}

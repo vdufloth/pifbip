@@ -6,15 +6,17 @@
 //! is forced: a GUI cannot answer password prompts, so key/agent auth is
 //! required.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::Once;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard, Once, PoisonError};
 
 use super::Store;
 use super::shell;
+use crate::files::unique_id;
+use crate::paths::xdg_dir;
 
 const DEFAULT_CONNECT_TIMEOUT_SECS: u32 = 10;
 
@@ -42,6 +44,25 @@ pub struct SshStore {
     options: SshOptions,
     /// Downloads for previews and cross-store moves; removed on drop.
     cache_dir: PathBuf,
+    /// Cache files being downloaded right now. Previews and prefetches often
+    /// ask for the same file at once; later callers wait for the first
+    /// download instead of fetching (and overwriting) it again.
+    downloads: Mutex<HashSet<PathBuf>>,
+    download_finished: Condvar,
+}
+
+/// Exclusive right to download one cache file; released (waking waiters)
+/// when dropped.
+struct DownloadTurn<'a> {
+    store: &'a SshStore,
+    cached: PathBuf,
+}
+
+impl Drop for DownloadTurn<'_> {
+    fn drop(&mut self) {
+        self.store.in_flight().remove(&self.cached);
+        self.store.download_finished.notify_all();
+    }
 }
 
 impl SshStore {
@@ -51,13 +72,15 @@ impl SshStore {
         static SWEEP: Once = Once::new();
         SWEEP.call_once(|| sweep_stale(&runtime_dir(), &cache_root(), &process_alive));
         let id = unique_id();
-        let cache_dir = cache_root().join(format!("ssh-{id}"));
+        let cache_dir = cache_root().join(format!("{CACHE_PREFIX}{id}"));
         fs::create_dir_all(&cache_dir)?;
         let store = Self {
             host: host.to_string(),
-            control_path: runtime_dir().join(format!("pifbip-{id}.sock")),
+            control_path: runtime_dir().join(format!("{SOCKET_PREFIX}{id}{SOCKET_SUFFIX}")),
             options,
             cache_dir,
+            downloads: Mutex::new(HashSet::new()),
+            download_finished: Condvar::new(),
         };
         store.start_master()?;
         Ok(store)
@@ -112,22 +135,23 @@ impl SshStore {
         command
     }
 
+    /// `script` on the host, with stdin closed unless the caller replaces it.
     fn remote(&self, script: &str) -> Command {
         let mut command = self.base_command();
-        command.arg(&self.host).arg(script);
+        command.arg(&self.host).arg(script).stdin(Stdio::null());
         command
     }
 
     /// Run `script`, returning stdout; any non-zero exit is an error.
     fn run(&self, script: &str) -> io::Result<Vec<u8>> {
-        let output = self.remote(script).stdin(Stdio::null()).output()?;
+        let output = self.remote(script).output()?;
         self.check(script, &output)?;
         Ok(output.stdout)
     }
 
     /// Run a `test` probe: exit 0 → true, 1 → false, anything else → error.
     fn probe(&self, script: &str) -> io::Result<bool> {
-        let output = self.remote(script).stdin(Stdio::null()).output()?;
+        let output = self.remote(script).output()?;
         match output.status.code() {
             Some(0) => Ok(true),
             Some(1) => Ok(false),
@@ -160,6 +184,41 @@ impl SshStore {
     /// Without this, a later file arriving at the same path (e.g. after an
     /// undo) would be served from the stale cache and moved with the wrong
     /// bytes.
+    fn in_flight(&self) -> MutexGuard<'_, HashSet<PathBuf>> {
+        self.downloads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Wait until nobody else is downloading `cached`, then claim it.
+    fn download_turn(&self, cached: &Path) -> DownloadTurn<'_> {
+        let mut in_flight = self.in_flight();
+        while in_flight.contains(cached) {
+            in_flight = self
+                .download_finished
+                .wait(in_flight)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        in_flight.insert(cached.to_path_buf());
+        DownloadTurn {
+            store: self,
+            cached: cached.to_path_buf(),
+        }
+    }
+
+    /// Download `remote` into `cached` through a `.part` file, so readers
+    /// never see a half-written file.
+    fn download(&self, remote: &Path, cached: &Path) -> io::Result<()> {
+        if let Some(parent) = cached.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let part = shell::part_path(cached);
+        let script = shell::read_cmd(remote);
+        let output = self.remote(&script).stdout(File::create(&part)?).output()?;
+        self.check(&script, &output)?;
+        fs::rename(&part, cached)
+    }
+
     fn forget_cached(&self, remote: &Path) {
         let _ = fs::remove_file(self.cache_path(remote));
     }
@@ -226,23 +285,10 @@ impl Store for SshStore {
 
     fn fetch_local(&self, path: &Path) -> io::Result<PathBuf> {
         let cached = self.cache_path(path);
-        if cached.exists() {
-            return Ok(cached);
+        let _turn = self.download_turn(&cached);
+        if !cached.exists() {
+            self.download(path, &cached)?;
         }
-        if let Some(parent) = cached.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        // Download beside the final name so concurrent prefetches never expose
-        // a half-written file.
-        let part = shell::part_path(&cached);
-        let script = shell::read_cmd(path);
-        let output = self
-            .remote(&script)
-            .stdin(Stdio::null())
-            .stdout(File::create(&part)?)
-            .output()?;
-        self.check(&script, &output)?;
-        fs::rename(&part, &cached)?;
         Ok(cached)
     }
 
@@ -337,17 +383,6 @@ fn process_alive(pid: u32) -> bool {
     true
 }
 
-/// Unique per process and per connection, so parallel sessions never share a
-/// socket or cache folder.
-fn unique_id() -> String {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    format!(
-        "{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    )
-}
-
 /// Unix socket paths are limited to ~104 bytes, so prefer the short
 /// `$XDG_RUNTIME_DIR` over a deep cache path.
 fn runtime_dir() -> PathBuf {
@@ -357,11 +392,9 @@ fn runtime_dir() -> PathBuf {
 }
 
 fn cache_root() -> PathBuf {
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("pifbip")
+    xdg_dir("XDG_CACHE_HOME", ".cache")
+        .unwrap_or_else(std::env::temp_dir)
+        .join("pifbip")
 }
 
 #[cfg(test)]

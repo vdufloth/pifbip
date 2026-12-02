@@ -83,6 +83,42 @@ impl Location {
         Ok(location)
     }
 
+    /// Open origin and destination together: in parallel, and over one shared
+    /// connection when both are on the same SSH host, so moves between them
+    /// are remote renames rather than downloads and uploads. Errors name the
+    /// side that failed.
+    pub fn open_pair(
+        origin: &LocationSpec,
+        destination: &LocationSpec,
+        ssh_options: &SshOptions,
+    ) -> io::Result<(Self, Self)> {
+        if let Some(store) = shared_host_store(origin, destination, ssh_options)? {
+            let origin = Self::on_store(store.clone(), origin).map_err(labelled("origin"))?;
+            let destination =
+                Self::on_store(store, destination).map_err(labelled("destination"))?;
+            return Ok((origin, destination));
+        }
+        std::thread::scope(|scope| {
+            let origin = scope.spawn(|| Self::open(origin, ssh_options));
+            let destination = Self::open(destination, ssh_options).map_err(labelled("destination"));
+            let origin = origin
+                .join()
+                .unwrap_or_else(|_| Err(io::Error::other("connection thread crashed")))
+                .map_err(labelled("origin"));
+            Ok((origin?, destination?))
+        })
+    }
+
+    /// A location on an already-connected `store`, checked to be a folder.
+    fn on_store(store: Arc<dyn Store>, spec: &LocationSpec) -> io::Result<Self> {
+        let root = match spec {
+            LocationSpec::Local(path) | LocationSpec::Ssh { path, .. } => path.clone(),
+        };
+        let location = Self { store, root };
+        location.ensure_dir()?;
+        Ok(location)
+    }
+
     /// Display label for headers, e.g. `nas:/srv/photos`.
     pub fn label(&self) -> String {
         self.store.display(&self.root)
@@ -99,6 +135,29 @@ impl Location {
     }
 }
 
+/// One connection for both specs when they name the same SSH host.
+fn shared_host_store(
+    origin: &LocationSpec,
+    destination: &LocationSpec,
+    ssh_options: &SshOptions,
+) -> io::Result<Option<Arc<dyn Store>>> {
+    let (LocationSpec::Ssh { host, .. }, LocationSpec::Ssh { host: other, .. }) =
+        (origin, destination)
+    else {
+        return Ok(None);
+    };
+    if host != other {
+        return Ok(None);
+    }
+    let store = SshStore::connect(host, ssh_options.clone()).map_err(labelled("origin"))?;
+    Ok(Some(Arc::new(store)))
+}
+
+/// Prefix an error with the side it came from, e.g. `origin: …`.
+fn labelled(side: &'static str) -> impl Fn(io::Error) -> io::Error {
+    move |e| io::Error::new(e.kind(), format!("{side}: {e}"))
+}
+
 /// Move `from` (in `source`) to `to` (in `target`).
 ///
 /// Same store: a rename. Different stores: fetch locally, upload, verify the
@@ -110,7 +169,9 @@ pub fn transfer(source: &dyn Store, from: &Path, target: &dyn Store, to: &Path) 
     }
     let local_copy = source.fetch_local(from)?;
     target.upload(&local_copy, to)?;
-    verify_same_size(source, from, target, to)?;
+    // The local copy's size stands in for the source's: no extra round trip.
+    let expected = std::fs::metadata(&local_copy)?.len();
+    verify_size(expected, source, from, target, to)?;
     source.remove_file(from).map_err(|e| {
         io::Error::new(
             e.kind(),
@@ -123,13 +184,13 @@ pub fn transfer(source: &dyn Store, from: &Path, target: &dyn Store, to: &Path) 
     })
 }
 
-fn verify_same_size(
+fn verify_size(
+    expected: u64,
     source: &dyn Store,
     from: &Path,
     target: &dyn Store,
     to: &Path,
 ) -> io::Result<()> {
-    let expected = source.file_size(from)?;
     let actual = target.file_size(to)?;
     if expected == actual {
         return Ok(());

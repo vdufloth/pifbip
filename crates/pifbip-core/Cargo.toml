@@ -8,6 +8,7 @@ description = "Shared core logic for pifbip: file sorting engine, type detection
 
 [dependencies]
 fuzzy-matcher.workspace = true
+mime_guess.workspace = true
 infer.workspace = true
 
 [dev-dependencies]

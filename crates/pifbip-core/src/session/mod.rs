@@ -10,8 +10,9 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use crate::files::file_name;
 use crate::location::{Location, Store, resolve_collision, transfer};
-use crate::suggest::{order_by_recent, rank_subdirs};
+use crate::suggest::order_by_recent;
 
 /// What happened to a file, tracked per index so navigation can undo it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,8 +64,6 @@ pub struct SortSession {
     /// Destination subfolders, cached so suggestions never hit the network.
     subdirs: Vec<String>,
     index: usize,
-    moved: usize,
-    skipped: usize,
 }
 
 impl SortSession {
@@ -102,8 +101,6 @@ impl SortSession {
             recent_dirs: Vec::new(),
             subdirs: Vec::new(),
             index: 0,
-            moved: 0,
-            skipped: 0,
         };
         session.refresh_subdirs()?;
         Ok(session)
@@ -127,38 +124,46 @@ impl SortSession {
         &self.destination
     }
 
+    /// Counts are derived from the history, so they can never disagree with
+    /// [`SortSession::file_statuses`].
     pub fn progress(&self) -> Progress {
+        let moved = (self.history.iter())
+            .filter(|action| matches!(action, Some(Action::Moved(_))))
+            .count();
+        let skipped = (self.history.iter())
+            .filter(|action| matches!(action, Some(Action::Skipped)))
+            .count();
         Progress {
             index: self.index,
             total: self.file_list.len(),
-            moved: self.moved,
-            skipped: self.skipped,
+            moved,
+            skipped,
         }
     }
 
     /// Path where the current file currently lives (its moved-to location if it
     /// was moved and we navigated back into it, otherwise its original path).
     pub fn current(&self) -> Option<PathBuf> {
-        self.file_at(self.index).map(|(_, path)| path)
+        self.current_source().map(|(_, path)| path)
     }
 
     /// Store and path of the current file, so a front-end can fetch it for
     /// previewing without holding a lock on the session during a download.
     pub fn current_source(&self) -> Option<(Arc<dyn Store>, PathBuf)> {
-        self.file_at(self.index)
+        self.source_at(self.index)
     }
 
     /// Store and path of the next `count` files after the current one, for
     /// background prefetching of remote previews.
     pub fn upcoming(&self, count: usize) -> Vec<(Arc<dyn Store>, PathBuf)> {
         (self.index + 1..self.index + 1 + count)
-            .filter_map(|i| self.file_at(i))
+            .filter_map(|i| self.source_at(i))
             .collect()
     }
 
     /// Original filename of the current file (for headers/list display).
     pub fn current_original_name(&self) -> Option<String> {
-        self.file_list.get(self.index).map(|p| file_name(p))
+        self.names.get(self.index).cloned()
     }
 
     /// Index of the file currently being decided.
@@ -189,13 +194,9 @@ impl SortSession {
         order_by_recent(&self.subdirs, &self.recent_dirs)
     }
 
-    /// Fuzzy-ranked subfolder suggestions for `input` (best first). An empty
-    /// input returns the full listing in listing order.
-    pub fn subdir_suggestions(&self, input: &str) -> Vec<String> {
-        rank_subdirs(self.subdir_listing(), input)
-    }
-
-    fn file_at(&self, index: usize) -> Option<(Arc<dyn Store>, PathBuf)> {
+    /// Store and path where file `index` lives now: its moved-to path if it
+    /// was moved, otherwise its original path.
+    pub fn source_at(&self, index: usize) -> Option<(Arc<dyn Store>, PathBuf)> {
         let original = self.file_list.get(index)?;
         match &self.history[index] {
             Some(Action::Moved(moved_to)) => {
@@ -224,7 +225,7 @@ impl SortSession {
     /// advance. On any error the session stays on the same file, so a network
     /// hiccup never silently passes over it.
     pub fn move_to(&mut self, subfolder: &str) -> Outcome {
-        let Some((source_store, source)) = self.file_at(self.index) else {
+        let Some((source_store, source)) = self.current_source() else {
             return Outcome::Done;
         };
         if let Err(reason) = check_subfolder(subfolder) {
@@ -236,12 +237,11 @@ impl SortSession {
             return Outcome::MoveError(format!("creating directory: {e}"));
         }
 
-        let original_name = file_name(&self.file_list[self.index]);
-        let moved = resolve_collision(dest_store.as_ref(), &target_dir.join(&original_name))
-            .and_then(|dest| {
-                transfer(source_store.as_ref(), &source, dest_store.as_ref(), &dest)?;
-                Ok(dest)
-            });
+        let wanted = target_dir.join(&self.names[self.index]);
+        let moved = resolve_collision(dest_store.as_ref(), &wanted).and_then(|dest| {
+            transfer(source_store.as_ref(), &source, dest_store.as_ref(), &dest)?;
+            Ok(dest)
+        });
         match moved {
             Ok(dest_file) => self.record_move(subfolder, dest_file),
             Err(e) => Outcome::MoveError(format!("moving file: {e}")),
@@ -249,14 +249,6 @@ impl SortSession {
     }
 
     fn record_move(&mut self, subfolder: &str, dest_file: PathBuf) -> Outcome {
-        match &self.history[self.index] {
-            Some(Action::Moved(_)) => {} // re-doing, already counted
-            Some(Action::Skipped) => {
-                self.skipped -= 1;
-                self.moved += 1;
-            }
-            None => self.moved += 1,
-        }
         let dest_name = file_name(&dest_file);
         self.history[self.index] = Some(Action::Moved(dest_file));
         self.remember_subdir(subfolder);
@@ -287,11 +279,6 @@ impl SortSession {
             if let Err(e) = self.restore(moved_path.clone(), self.index) {
                 return Outcome::MoveError(format!("undoing move: {e}"));
             }
-            self.moved -= 1;
-        }
-
-        if !matches!(self.history[self.index], Some(Action::Skipped)) {
-            self.skipped += 1;
         }
         self.history[self.index] = Some(Action::Skipped);
         self.index += 1;
@@ -304,15 +291,10 @@ impl SortSession {
             return Outcome::AtStart;
         }
         self.index -= 1;
-        match &self.history[self.index] {
-            Some(Action::Moved(moved_path)) => {
-                if let Err(e) = self.restore(moved_path.clone(), self.index) {
-                    return Outcome::MoveError(format!("undoing move: {e}"));
-                }
-                self.moved -= 1;
+        if let Some(Action::Moved(moved_path)) = &self.history[self.index] {
+            if let Err(e) = self.restore(moved_path.clone(), self.index) {
+                return Outcome::MoveError(format!("undoing move: {e}"));
             }
-            Some(Action::Skipped) => self.skipped -= 1,
-            None => {}
         }
         self.history[self.index] = None;
         Outcome::Undone
@@ -382,13 +364,6 @@ fn check_subfolder(subfolder: &str) -> Result<(), String> {
     Err(format!(
         "'{subfolder}' is not a folder inside the destination; expected a relative name like 'photos/2026'"
     ))
-}
-
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string()
 }
 
 #[cfg(test)]

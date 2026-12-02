@@ -1,14 +1,14 @@
 use std::fs;
-use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::Command;
 
-use pifbip_core::{FileKind, detect_kind, format_size, render_pdf_page};
+use pifbip_core::{
+    FileKind, detect_kind, format_size, mime_label, read_text_head, render_pdf_page,
+};
 
 const HEAD_LINES: usize = 10;
 const TAIL_LINES: usize = 10;
 const MAX_DISPLAY_LINES: usize = HEAD_LINES + TAIL_LINES + 5;
-const MAX_READ_BYTES: u64 = 64 * 1024;
 
 pub enum ImageMode {
     Chafa,
@@ -94,16 +94,14 @@ fn preview_text(filepath: &Path) {
         .map(|(w, _)| w as usize)
         .unwrap_or(80);
 
-    let file = match fs::File::open(filepath) {
-        Ok(f) => f,
+    let head = match read_text_head(filepath) {
+        Ok(head) => head,
         Err(e) => {
             println!("  (cannot read file: {})", e);
             return;
         }
     };
-
-    let reader = BufReader::new(file.take(MAX_READ_BYTES));
-    let lines: Vec<String> = reader.lines().map(|l| l.unwrap_or_default()).collect();
+    let lines: Vec<&str> = head.lines().collect();
     let total = lines.len();
 
     println!(
@@ -134,11 +132,11 @@ fn preview_text(filepath: &Path) {
 
 fn preview_other(filepath: &Path) {
     let size = filepath.metadata().map(|m| m.len()).unwrap_or(0);
-    let mime = mime_guess::from_path(filepath)
-        .first()
-        .map(|m| m.to_string())
-        .unwrap_or_else(|| "unknown type".to_string());
-    println!("  Type: {} | Size: {}", mime, format_size(size));
+    println!(
+        "  Type: {} | Size: {}",
+        mime_label(filepath),
+        format_size(size)
+    );
 }
 
 fn print_truncated(line: &str, cols: usize) {

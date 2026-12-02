@@ -83,11 +83,16 @@ fn filled(background: Color, text: Color, border: Color) -> container::Style {
 
 // --- containers ------------------------------------------------------------
 
-pub fn root(_theme: &Theme) -> container::Style {
+/// Borderless fill of one color.
+fn flat(background: Color) -> container::Style {
     container::Style {
         border: Border::default(),
-        ..filled(BG, TEXT, BG)
+        ..filled(background, TEXT, background)
     }
+}
+
+pub fn root(_theme: &Theme) -> container::Style {
+    flat(BG)
 }
 
 pub fn panel(_theme: &Theme) -> container::Style {
@@ -101,18 +106,12 @@ pub fn alert_panel(_theme: &Theme) -> container::Style {
 
 /// Current row in the file list: dim brand fill with a bright bar look.
 pub fn current_row(_theme: &Theme) -> container::Style {
-    container::Style {
-        border: Border::default(),
-        ..filled(PRIMARY_DIM, TEXT, PRIMARY_DIM)
-    }
+    flat(PRIMARY_DIM)
 }
 
 /// Thin separator line.
 pub fn rule(_theme: &Theme) -> container::Style {
-    container::Style {
-        border: Border::default(),
-        ..filled(BORDER, TEXT, BORDER)
-    }
+    flat(BORDER)
 }
 
 // --- buttons ---------------------------------------------------------------
@@ -140,7 +139,6 @@ fn pixel_button(background: Color, text: Color, border: Color, shadow: bool) -> 
 pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
     match status {
         button::Status::Pressed => pixel_button(PRIMARY, BG, PRIMARY, false),
-        button::Status::Disabled => pixel_button(RAISED, MUTED, BORDER, false),
         _ => pixel_button(PRIMARY, BG, PRIMARY, true),
     }
 }
@@ -148,7 +146,6 @@ pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
 pub fn neutral_button(_theme: &Theme, status: button::Status) -> button::Style {
     match status {
         button::Status::Hovered => pixel_button(RAISED, TEXT, PRIMARY, false),
-        button::Status::Disabled => pixel_button(SURFACE, MUTED, BORDER, false),
         _ => pixel_button(RAISED, TEXT, BORDER, false),
     }
 }

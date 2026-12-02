@@ -5,7 +5,7 @@ use iced::{Alignment, Element, Length};
 
 use super::message::{Message, SortMsg};
 use crate::theme;
-use crate::widgets::{body, caps_label, neutral_button, primary_button};
+use crate::widgets::{body, caps_label, neutral_button, primary_button, with_close_bar};
 use crate::worker::Snapshot;
 
 pub fn view(snapshot: &Snapshot) -> Element<'_, Message> {
@@ -17,9 +17,9 @@ pub fn view(snapshot: &Snapshot) -> Element<'_, Message> {
     ]
     .spacing(6);
     let actions = row![
-        neutral_button("◀ back [z]", Some(Message::Sort(SortMsg::Back))),
-        neutral_button("new session [n]", Some(Message::NewSession)),
-        primary_button("quit [q]", Some(Message::Quit)),
+        neutral_button("◀ back [z]", Message::Sort(SortMsg::Back)),
+        neutral_button("new session [n]", Message::ToSetup),
+        primary_button("quit [q]", Message::Quit),
     ]
     .spacing(16);
     let content = column![
@@ -31,9 +31,11 @@ pub fn view(snapshot: &Snapshot) -> Element<'_, Message> {
     ]
     .spacing(18)
     .align_x(Alignment::Center);
-    container(content)
+    let centered = container(content)
         .center_x(Length::Fill)
-        .center_y(Length::Fill)
+        .center_y(Length::Fill);
+    container(with_close_bar(centered.into()))
+        .padding(14)
         .style(theme::root)
         .into()
 }

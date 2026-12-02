@@ -38,7 +38,8 @@ pub enum SortMsg {
     Back,
     Pick(usize),
     OpDone(OpResult),
-    PreviewLoaded(PreviewResult),
+    /// Preview of file `index`, which may no longer be the current one.
+    PreviewLoaded(usize, PreviewResult),
     /// The file list scrolled: offset from the top and visible height, px.
     ListScrolled {
         offset: f32,
@@ -59,7 +60,9 @@ pub enum KeyPress {
     Enter,
     CtrlS,
     CtrlZ,
-    /// A plain letter no widget consumed (Done-screen shortcuts).
+    /// A printable character no widget consumed, as typed (case kept):
+    /// Done-screen shortcuts, or text for the MOVE TO prompt when it lost
+    /// focus.
     Letter(char),
 }
 
@@ -71,23 +74,30 @@ pub enum Message {
     Sort(SortMsg),
     Key(KeyPress),
     DismissOverlay,
-    NewSession,
+    /// Leave sorting (or Done) for the origin/destination setup screen.
+    ToSetup,
     Quit,
 }
 
 /// Map raw keyboard events to [`KeyPress`]. A plain function (no captures)
 /// because `event::listen_with` takes a fn pointer.
 pub fn key_listener(event: iced::Event, status: Status, _window: window::Id) -> Option<Message> {
-    let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
+    let iced::Event::Keyboard(keyboard::Event::KeyPressed {
+        key,
+        modifiers,
+        text,
+        ..
+    }) = event
+    else {
         return None;
     };
     let press = match (key.as_ref(), modifiers.command()) {
         (Key::Character("s"), true) => KeyPress::CtrlS,
         (Key::Character("z"), true) => KeyPress::CtrlZ,
         (Key::Named(named), _) => named_key(named)?,
-        // Letters typed into an input are captured; only free ones count.
-        (Key::Character(c), false) if status == Status::Ignored => {
-            KeyPress::Letter(c.chars().next()?.to_ascii_lowercase())
+        // Characters typed into an input are captured; only free ones count.
+        (Key::Character(_), false) if status == Status::Ignored => {
+            KeyPress::Letter(text?.chars().next()?)
         }
         _ => return None,
     };

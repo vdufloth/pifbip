@@ -4,6 +4,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use pifbip_core::paths::xdg_dir;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,9 +16,7 @@ pub struct Recent {
 
 /// `$XDG_CONFIG_HOME/pifbip/recent.toml`, falling back to `~/.config`.
 pub fn default_path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    let base = xdg_dir("XDG_CONFIG_HOME", ".config")?;
     Some(base.join("pifbip").join("recent.toml"))
 }
 

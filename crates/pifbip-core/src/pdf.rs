@@ -1,26 +1,9 @@
-//! PDF first-page rendering (via `pdftoppm`) and external-tool availability probes.
+//! PDF first-page rendering via `pdftoppm`.
 
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
 
-static PDF_COUNTER: AtomicU32 = AtomicU32::new(0);
-
-pub fn has_ffmpeg() -> bool {
-    Command::new("ffmpeg")
-        .arg("-version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
-pub fn has_pdftoppm() -> bool {
-    Command::new("pdftoppm")
-        .arg("-v")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
+use crate::files::unique_id;
 
 /// Render the first page of `filepath` to a PNG and return its path.
 ///
@@ -28,8 +11,7 @@ pub fn has_pdftoppm() -> bool {
 /// runs don't collide and path-keyed image caches (e.g. iced's) don't serve a
 /// stale page. Callers are responsible for deleting the returned file.
 pub fn render_pdf_page(filepath: &std::path::Path) -> Option<PathBuf> {
-    let id = PDF_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let prefix = std::env::temp_dir().join(format!("pifbip-pdf-{}-{}", std::process::id(), id));
+    let prefix = std::env::temp_dir().join(format!("pifbip-pdf-{}", unique_id()));
     let prefix_str = prefix.to_string_lossy().to_string();
 
     let output = Command::new("pdftoppm")

@@ -10,8 +10,8 @@ use pifbip_core::Outcome;
 use pifbip_core::suggest::rank_subdirs;
 
 use super::message::{KeyPress, Message, SortMsg};
-use crate::preview::{self, PreviewBody, PreviewResult};
-use crate::video::{VIDEO_H, VIDEO_W, VideoStream};
+use crate::preview::{self, Preview, PreviewBody, PreviewResult};
+use crate::video::VideoStream;
 use crate::worker::{self, OpResult, SessionOp, SessionRef, Snapshot};
 
 /// Fixed height of a file-list row, so the list can be scrolled by index.
@@ -37,7 +37,13 @@ pub enum Status {
 
 pub enum PreviewSlot {
     Loading,
-    Ready(preview::Preview),
+    /// A ready preview; videos also own their decoder and latest frame, so
+    /// replacing the slot stops playback.
+    Ready {
+        preview: Preview,
+        video: Option<VideoStream>,
+        frame: Option<image::Handle>,
+    },
     Failed(String),
 }
 
@@ -51,8 +57,6 @@ pub struct Sorting {
     /// A session operation is running; new ones are ignored until it ends.
     pub busy: bool,
     pub preview: PreviewSlot,
-    video: Option<VideoStream>,
-    pub frame: Option<image::Handle>,
     /// File-list scroll offset and visible height (px), to draw only the
     /// rows in view: thousands of rows would otherwise be laid out per frame.
     list_offset: f32,
@@ -70,8 +74,6 @@ impl Sorting {
             status: Status::Idle,
             busy: false,
             preview: PreviewSlot::Loading,
-            video: None,
-            frame: None,
             list_offset: 0.0,
             list_height: DEFAULT_LIST_HEIGHT,
         };
@@ -80,7 +82,7 @@ impl Sorting {
     }
 
     pub fn plays_video(&self) -> bool {
-        self.video.is_some()
+        matches!(self.preview, PreviewSlot::Ready { video: Some(_), .. })
     }
 
     pub fn update(&mut self, message: SortMsg) -> Task<Message> {
@@ -90,7 +92,7 @@ impl Sorting {
             SortMsg::Back => return self.request(SessionOp::Back),
             SortMsg::Pick(index) => return self.pick(index),
             SortMsg::OpDone(result) => return self.apply(result),
-            SortMsg::PreviewLoaded(result) => self.show_preview(result),
+            SortMsg::PreviewLoaded(index, result) => self.show_preview(index, result),
             SortMsg::VideoTick => self.pull_video_frame(),
             SortMsg::ListScrolled { offset, height } => {
                 self.list_offset = offset;
@@ -109,9 +111,21 @@ impl Sorting {
             KeyPress::Right if self.input.is_empty() => return self.request(SessionOp::Skip),
             KeyPress::CtrlS => return self.request(SessionOp::Skip),
             KeyPress::CtrlZ => return self.request(SessionOp::Back),
+            KeyPress::Letter(c) => return self.type_into_prompt(c),
             _ => {}
         }
         Task::none()
+    }
+
+    /// Typing always lands in MOVE TO: a character typed while the prompt
+    /// lost focus (e.g. after a click elsewhere) is appended to it and the
+    /// prompt takes focus again.
+    fn type_into_prompt(&mut self, typed: char) -> Task<Message> {
+        self.set_input(format!("{}{typed}", self.input));
+        Task::batch([
+            operation::focus(PROMPT_ID),
+            operation::move_cursor_to_end(PROMPT_ID),
+        ])
     }
 
     fn select_next(&mut self) {
@@ -123,7 +137,7 @@ impl Sorting {
     fn set_input(&mut self, text: String) {
         self.input = text;
         self.selected = 0;
-        self.suggestions = rank_subdirs(self.snapshot.listing.clone(), &self.input);
+        self.suggestions = rank_subdirs(&self.snapshot.listing, &self.input);
     }
 
     /// Put suggestion `index` into the prompt (Tab or click).
@@ -173,14 +187,15 @@ impl Sorting {
     /// Reset the prompt and load the new current file's preview.
     fn after_change(&mut self) -> Task<Message> {
         self.set_input(String::new());
-        self.clear_preview();
+        self.preview = PreviewSlot::Loading;
         if self.snapshot.is_done() {
             return Task::none();
         }
         let session = self.session.clone();
+        let index = self.snapshot.progress.index;
         Task::batch([
-            preview::load_current(session.clone())
-                .map(|r| Message::Sort(SortMsg::PreviewLoaded(r))),
+            preview::load(session.clone(), index)
+                .map(move |r| Message::Sort(SortMsg::PreviewLoaded(index, r))),
             worker::prefetch(session).discard(),
             self.scroll_to_current(),
             operation::focus(PROMPT_ID),
@@ -216,49 +231,39 @@ impl Sorting {
         first.min(total)..(first + shown).min(total)
     }
 
-    fn clear_preview(&mut self) {
-        if let PreviewSlot::Ready(old) = &self.preview {
-            old.release();
-        }
-        self.preview = PreviewSlot::Loading;
-        self.video = None; // Drop signals the decoder thread to stop.
-        self.frame = None;
-    }
-
-    fn show_preview(&mut self, result: PreviewResult) {
-        let current = self.snapshot.progress.index;
-        let preview = match result {
-            Ok(preview) => preview,
-            // A failure for a file the user already left must not replace
-            // the current file's preview.
-            Err(error) if error.index.is_some_and(|index| index != current) => return,
-            Err(error) => {
-                self.preview = PreviewSlot::Failed(error.reason);
-                return;
-            }
-        };
+    fn show_preview(&mut self, index: usize, result: PreviewResult) {
         // The user may have moved on while this file was downloading.
-        if preview.index != current {
-            preview.release();
+        if index != self.snapshot.progress.index {
             return;
         }
-        if let PreviewBody::Video(path) = &preview.body {
-            self.video = Some(VideoStream::start(path.clone()));
-        }
-        self.preview = PreviewSlot::Ready(preview);
+        self.preview = match result {
+            Ok(preview) => {
+                let video = match &preview.body {
+                    PreviewBody::Video(path) => Some(VideoStream::start(path.clone())),
+                    _ => None,
+                };
+                PreviewSlot::Ready {
+                    preview,
+                    video,
+                    frame: None,
+                }
+            }
+            Err(reason) => PreviewSlot::Failed(reason),
+        };
     }
 
     fn pull_video_frame(&mut self) {
-        let Some(rgb) = self.video.as_ref().and_then(VideoStream::take_frame) else {
+        let PreviewSlot::Ready {
+            video: Some(video),
+            frame,
+            ..
+        } = &mut self.preview
+        else {
             return;
         };
-        self.frame = Some(rgb_to_handle(&rgb));
-    }
-}
-
-impl Drop for Sorting {
-    fn drop(&mut self) {
-        self.clear_preview();
+        if let Some(latest) = video.take_frame() {
+            *frame = Some(latest);
+        }
     }
 }
 
@@ -274,12 +279,4 @@ fn describe(outcome: &Outcome) -> Status {
         Outcome::AtStart => Status::Info("already at the first file".into()),
         Outcome::Done => Status::Idle,
     }
-}
-
-fn rgb_to_handle(rgb: &[u8]) -> image::Handle {
-    let mut rgba = Vec::with_capacity(rgb.len() / 3 * 4);
-    for pixel in rgb.chunks_exact(3) {
-        rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
-    }
-    image::Handle::from_rgba(VIDEO_W as u32, VIDEO_H as u32, rgba)
 }

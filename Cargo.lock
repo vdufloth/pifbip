@@ -3171,9 +3171,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "crossterm",
- "fuzzy-matcher",
  "image",
- "mime_guess",
  "pifbip-core",
  "viuer",
 ]
@@ -3184,6 +3182,7 @@ version = "0.1.0"
 dependencies = [
  "fuzzy-matcher",
  "infer",
+ "mime_guess",
  "tempfile",
 ]
 
@@ -3194,7 +3193,6 @@ dependencies = [
  "clap",
  "iced",
  "iced_test",
- "mime_guess",
  "pifbip-core",
  "png 0.18.1",
  "rfd",

@@ -24,6 +24,14 @@ pub enum FileKind {
     Other,
 }
 
+/// MIME type guessed from the extension, e.g. `image/jpeg`, or
+/// `unknown type`.
+pub fn mime_label(filepath: &Path) -> String {
+    mime_guess::from_path(filepath)
+        .first()
+        .map_or_else(|| "unknown type".to_string(), |mime| mime.to_string())
+}
+
 pub fn detect_kind(filepath: &Path) -> FileKind {
     let ext = filepath
         .extension()

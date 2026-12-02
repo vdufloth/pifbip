@@ -13,11 +13,11 @@ use tempfile::{TempDir, tempdir};
 use pifbip_core::location::Location;
 use pifbip_core::{FileStatus, SortSession};
 
-use super::message::{Endpoint, Message, Mode, SetupMsg, SortMsg};
+use super::message::{Endpoint, KeyPress, Message, Mode, SetupMsg, SortMsg};
 use super::setup::{Probe, SetupForm};
 use super::sorting::{PROMPT_ID, PreviewSlot, Sorting};
 use super::{App, Flags, done_view, setup_view, sorting_view};
-use crate::preview::{self, PreviewError};
+use crate::preview;
 use crate::recent::Recent;
 use crate::theme;
 use crate::worker::{self, SessionOp, SessionRef, Snapshot};
@@ -118,7 +118,7 @@ fn sorting_fixture() -> (TempDir, TempDir, Sorting) {
     let snapshot = Snapshot::of(&session.lock().unwrap());
     let (mut sorting, _) = Sorting::start(session, snapshot);
     let current = src.path().join("IMG_0043.png");
-    let _ = sorting.update(SortMsg::PreviewLoaded(Ok(preview::prepare(2, &current))));
+    let _ = sorting.update(SortMsg::PreviewLoaded(2, Ok(preview::prepare(&current))));
     let _ = sorting.update(SortMsg::InputChanged("vac".into()));
     (src, dst, sorting)
 }
@@ -224,15 +224,11 @@ fn typing_a_folder_and_pressing_enter_moves_the_file() {
 fn stale_preview_error_is_ignored() {
     let (_src, _dst, mut sorting) = sorting_fixture();
     let current = sorting.snapshot.progress.index;
-    let failure = |index: usize| {
-        SortMsg::PreviewLoaded(Err(PreviewError {
-            index: Some(index),
-            reason: "ssh: connection reset".into(),
-        }))
-    };
+    let failure =
+        |index: usize| SortMsg::PreviewLoaded(index, Err("ssh: connection reset".to_string()));
 
     let _ = sorting.update(failure(current - 1));
-    assert!(matches!(sorting.preview, PreviewSlot::Ready(_)));
+    assert!(matches!(sorting.preview, PreviewSlot::Ready { .. }));
 
     let _ = sorting.update(failure(current));
     assert!(matches!(sorting.preview, PreviewSlot::Failed(_)));
@@ -267,4 +263,38 @@ fn file_list_draws_only_rows_near_the_viewport() {
         height: 10.0 * row,
     });
     assert_eq!(sorting.visible_rows(), 970..1000);
+}
+
+/// Typing while MOVE TO has lost focus still lands in it, case kept.
+#[test]
+fn unfocused_typing_goes_into_the_prompt() {
+    let (_src, _dst, mut sorting) = sorting_fixture();
+    let _ = sorting.update(SortMsg::InputChanged(String::new()));
+
+    let _ = sorting.on_key(KeyPress::Letter('v'));
+    let _ = sorting.on_key(KeyPress::Letter('a'));
+    assert_eq!(sorting.input, "va");
+    assert_eq!(sorting.suggestions[0], "vacation-2026");
+
+    let _ = sorting.on_key(KeyPress::Letter('C'));
+    assert_eq!(sorting.input, "vaC", "typed case is kept");
+}
+
+/// Esc while sorting, and N (any case) on the Done screen, return to setup.
+#[test]
+fn escape_and_new_session_return_to_setup() {
+    let (mut app, _) = App::new(Flags::default());
+    let (_src, _dst, sorting) = sorting_fixture();
+    app.sorting = Some(sorting);
+    let _ = app.update(Message::Key(KeyPress::Escape));
+    assert!(app.sorting.is_none(), "Esc must leave the sorting screen");
+
+    let (_src, _dst, mut sorting) = sorting_fixture();
+    for _ in 0..4 {
+        let result = worker::apply_op(&sorting.session, SessionOp::Skip);
+        let _ = sorting.update(SortMsg::OpDone(result));
+    }
+    app.sorting = Some(sorting);
+    let _ = app.update(Message::Key(KeyPress::Letter('N')));
+    assert!(app.sorting.is_none(), "N on the Done screen starts over");
 }

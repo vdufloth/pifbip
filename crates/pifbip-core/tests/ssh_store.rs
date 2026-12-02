@@ -135,3 +135,26 @@ fn undo_never_restores_stale_cached_bytes() {
     assert_eq!(fs::read(src.path().join("two/a.jpg")).unwrap(), b"other");
     assert_eq!(fs::read(src.path().join("one/a.jpg")).unwrap(), b"first");
 }
+
+/// Both sides on one host share a single connection, so moves are remote renames.
+#[test]
+fn same_host_pair_shares_one_connection() {
+    let Some((host, options)) = test_host() else {
+        eprintln!("skipped: PIFBIP_SSH_TEST_HOST not set");
+        return;
+    };
+    let src = tempdir().unwrap();
+    let dst = tempdir().unwrap();
+    fs::write(src.path().join("a.txt"), b"x").unwrap();
+    let spec = |dir: &std::path::Path| {
+        LocationSpec::parse_ssh(&format!("{host}:{}", dir.display())).unwrap()
+    };
+
+    let (origin, destination) =
+        Location::open_pair(&spec(src.path()), &spec(dst.path()), &options).unwrap();
+    assert!(Arc::ptr_eq(&origin.store, &destination.store));
+
+    let mut session = SortSession::open(origin, destination, 0).unwrap();
+    assert!(matches!(session.move_to("docs"), Outcome::Moved { .. }));
+    assert!(dst.path().join("docs/a.txt").exists());
+}

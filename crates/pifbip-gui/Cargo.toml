@@ -13,7 +13,6 @@ path = "src/main.rs"
 [dependencies]
 pifbip-core.workspace = true
 clap.workspace = true
-mime_guess.workspace = true
 iced = { version = "0.14", features = ["image", "svg", "tokio", "advanced"] }
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }

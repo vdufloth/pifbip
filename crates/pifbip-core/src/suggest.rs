@@ -32,20 +32,20 @@ pub fn order_by_recent(dirs: &[String], recent: &[String]) -> Vec<String> {
 /// ```
 /// use pifbip_core::suggest::rank_subdirs;
 /// let dirs = vec!["vacation".to_string(), "invoices".to_string()];
-/// assert_eq!(rank_subdirs(dirs, "vac"), ["vacation"]);
+/// assert_eq!(rank_subdirs(&dirs, "vac"), ["vacation"]);
 /// ```
-pub fn rank_subdirs(dirs: Vec<String>, input: &str) -> Vec<String> {
+pub fn rank_subdirs(dirs: &[String], input: &str) -> Vec<String> {
     if input.is_empty() {
-        return dirs;
+        return dirs.to_vec();
     }
     let matcher = SkimMatcherV2::default();
-    let mut scored: Vec<(String, i64)> = dirs
-        .into_iter()
-        .filter_map(|d| matcher.fuzzy_match(&d, input).map(|score| (d, score)))
+    let mut scored: Vec<(&String, i64)> = dirs
+        .iter()
+        .filter_map(|d| matcher.fuzzy_match(d, input).map(|score| (d, score)))
         .collect();
     // Stable sort keeps the recent-first order among equal scores.
     scored.sort_by_key(|entry| std::cmp::Reverse(entry.1));
-    scored.into_iter().map(|(d, _)| d).collect()
+    scored.into_iter().map(|(d, _)| d.clone()).collect()
 }
 
 #[cfg(test)]
@@ -69,13 +69,13 @@ mod tests {
     #[test]
     fn empty_input_keeps_order() {
         let dirs = names(&["z", "a"]);
-        assert_eq!(rank_subdirs(dirs.clone(), ""), dirs);
+        assert_eq!(rank_subdirs(&dirs, ""), dirs);
     }
 
     #[test]
     fn best_match_comes_first() {
         let dirs = names(&["vac-misc", "vacation-2026", "invoices"]);
-        let ranked = rank_subdirs(dirs, "vacation");
+        let ranked = rank_subdirs(&dirs, "vacation");
         assert_eq!(ranked.first().map(String::as_str), Some("vacation-2026"));
         assert!(!ranked.contains(&"invoices".to_string()));
     }

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use super::Store;
 use super::shell::part_path;
 use crate::files::{collect_files, move_file};
+use crate::paths::collapse_home;
 
 /// The local disk. Stateless; every instance is the same store.
 pub struct LocalStore;
@@ -17,14 +18,7 @@ impl Store for LocalStore {
     }
 
     fn display(&self, path: &Path) -> String {
-        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-            return path.display().to_string();
-        };
-        match path.strip_prefix(&home) {
-            Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-            Ok(rest) => format!("~/{}", rest.display()),
-            Err(_) => path.display().to_string(),
-        }
+        collapse_home(path)
     }
 
     fn list_files(&self, root: &Path, depth: u16) -> io::Result<Vec<PathBuf>> {

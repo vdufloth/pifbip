@@ -9,7 +9,7 @@ use super::setup::{EndpointField, Probe, SetupForm};
 use crate::theme;
 use crate::widgets::{
     BODY_SIZE, LABEL_SIZE, body, caps_label, hrule, key_hints, neutral_button, primary_button,
-    wordmark,
+    with_close_bar, wordmark,
 };
 
 const FORM_WIDTH: f32 = 760.0;
@@ -30,7 +30,7 @@ pub fn view(form: &SetupForm) -> Element<'_, Message> {
     }
     content = content.push(row![
         Space::new().width(Length::Fill),
-        primary_button("▶ start  [enter]", Some(Message::Start))
+        primary_button("▶ start  [enter]", Message::Start)
     ]);
     content = content.push(key_hints(&[
         ("TAB", "next field"),
@@ -38,10 +38,12 @@ pub fn view(form: &SetupForm) -> Element<'_, Message> {
         ("host:/path", "sorts over ssh"),
     ]));
 
-    container(content)
+    let centered = container(content)
         .center_x(Length::Fill)
         .center_y(Length::Fill)
-        .padding(32)
+        .padding(32);
+    container(with_close_bar(centered.into()))
+        .padding(14)
         .style(theme::root)
         .into()
 }
@@ -99,12 +101,12 @@ fn input_row<'a>(endpoint: Endpoint, field: &'a EndpointField) -> Element<'a, Me
         .padding([8, 12])
         .style(theme::input);
 
-    let test = neutral_button("test", Some(Message::Setup(SetupMsg::Test(endpoint))));
+    let test = neutral_button("test", Message::Setup(SetupMsg::Test(endpoint)));
     let mut line = row![input].spacing(10).align_y(Alignment::Center);
     if field.mode == Mode::Local {
         line = line.push(neutral_button(
             "browse",
-            Some(Message::Setup(SetupMsg::Browse(endpoint))),
+            Message::Setup(SetupMsg::Browse(endpoint)),
         ));
     }
     line.push(test).into()
@@ -126,9 +128,9 @@ fn probe_line(field: &EndpointField) -> Element<'_, Message> {
 fn depth_row<'a>(depth: u16) -> Element<'a, Message> {
     row![
         caps_label("depth", theme::TEXT),
-        neutral_button("-", Some(Message::Setup(SetupMsg::DepthDown))),
+        neutral_button("-", Message::Setup(SetupMsg::DepthDown)),
         body(depth.to_string(), theme::PRIMARY),
-        neutral_button("+", Some(Message::Setup(SetupMsg::DepthUp))),
+        neutral_button("+", Message::Setup(SetupMsg::DepthUp)),
         body("subfolder levels scanned in origin", theme::MUTED),
     ]
     .spacing(14)

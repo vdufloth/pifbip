@@ -160,7 +160,10 @@ fn new_subfolder_appears_in_cached_listing() {
     let (_src, _dst, mut s) = local_session(&["a.txt"]);
     assert!(s.subdir_listing().is_empty());
     s.move_to("fresh");
-    assert_eq!(s.subdir_suggestions("fre"), ["fresh"]);
+    assert_eq!(
+        crate::suggest::rank_subdirs(&s.subdir_listing(), "fre"),
+        ["fresh"]
+    );
 }
 
 /// Regression: renaming a folder used to leave history pointing at the old

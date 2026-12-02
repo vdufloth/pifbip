@@ -1,6 +1,12 @@
+//! Local file helpers: listing, moving, names, sizes and text heads.
+
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// How much of a text file previews read.
+pub const TEXT_HEAD_BYTES: u64 = 64 * 1024;
 
 pub fn collect_files(origin: &Path, max_depth: u16) -> Vec<PathBuf> {
     let mut files = Vec::new();
@@ -48,6 +54,34 @@ pub fn move_file(src: &Path, dst: &Path) -> io::Result<()> {
     }
 }
 
+/// The last component of `path` as text, e.g. `a.jpg` for `/in/a.jpg`.
+pub fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The first [`TEXT_HEAD_BYTES`] of `path` as text (invalid UTF-8 replaced).
+pub fn read_text_head(path: &Path) -> io::Result<String> {
+    let mut buffer = Vec::new();
+    fs::File::open(path)?
+        .take(TEXT_HEAD_BYTES)
+        .read_to_end(&mut buffer)?;
+    Ok(String::from_utf8_lossy(&buffer).into_owned())
+}
+
+/// `<pid>-<n>`: unique per process and per call, for temp names that
+/// parallel runs and path-keyed caches must never share.
+pub(crate) fn unique_id() -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    format!(
+        "{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
 pub fn format_size(size: u64) -> String {
     let mut size = size as f64;
     for unit in &["B", "KB", "MB", "GB"] {
@@ -65,34 +99,7 @@ pub fn format_size(size: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    struct TestDir {
-        path: PathBuf,
-    }
-
-    impl TestDir {
-        fn new(name: &str) -> Self {
-            let unique = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let path =
-                std::env::temp_dir().join(format!("pifbip-{name}-{}-{unique}", std::process::id()));
-            fs::create_dir_all(&path).unwrap();
-            Self { path }
-        }
-
-        fn path(&self) -> &Path {
-            &self.path
-        }
-    }
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.path);
-        }
-    }
+    use tempfile::tempdir;
 
     fn write_file(path: &Path) {
         if let Some(parent) = path.parent() {
@@ -115,7 +122,7 @@ mod tests {
 
     #[test]
     fn collect_files_respects_depth_and_ignores_hidden_entries() {
-        let tmp = TestDir::new("collect-files");
+        let tmp = tempdir().unwrap();
         let root = tmp.path();
 
         write_file(&root.join("top.txt"));

@@ -63,27 +63,46 @@ pub fn hrule<'a>() -> Element<'a, Message> {
     .into()
 }
 
-fn label_button<'a>(label: &str, on_press: Option<Message>) -> button::Button<'a, Message> {
+fn label_button<'a>(label: &str, on_press: Message) -> button::Button<'a, Message> {
     button(
         text(label.to_uppercase())
             .font(theme::LABEL_FONT)
             .size(LABEL_SIZE),
     )
     .padding([10, 14])
-    .on_press_maybe(on_press)
+    .on_press(on_press)
 }
 
-/// Brand-colored call to action; `None` renders it disabled.
-pub fn primary_button<'a>(label: &str, on_press: Option<Message>) -> Element<'a, Message> {
+/// Brand-colored call to action.
+pub fn primary_button<'a>(label: &str, on_press: Message) -> Element<'a, Message> {
     label_button(label, on_press)
         .style(theme::primary_button)
         .into()
 }
 
-pub fn neutral_button<'a>(label: &str, on_press: Option<Message>) -> Element<'a, Message> {
+pub fn neutral_button<'a>(label: &str, on_press: Message) -> Element<'a, Message> {
     label_button(label, on_press)
         .style(theme::neutral_button)
         .into()
+}
+
+/// `×` at the top right of every screen: quits pifbip (the window may have
+/// no decorations, e.g. under a tiling window manager).
+pub fn close_button<'a>() -> Element<'a, Message> {
+    button(text("×").size(BODY_SIZE + 3).line_height(1.0))
+        .padding([2, 9])
+        .on_press(Message::Quit)
+        .style(theme::neutral_button)
+        .into()
+}
+
+/// `content` below a bar holding only the close button, top right.
+pub fn with_close_bar<'a>(content: Element<'a, Message>) -> Element<'a, Message> {
+    column![
+        row![Space::new().width(Length::Fill), close_button()],
+        content
+    ]
+    .into()
 }
 
 /// `[ENTER] move  [CTRL+S] or [→] skip …` — keys in brand color, actions
@@ -144,7 +163,7 @@ pub fn error_modal<'a>(reason: &str) -> Element<'a, Message> {
         body("check the path, ssh-agent and ~/.ssh/config", theme::MUTED),
         row![
             Space::new().width(Length::Fill),
-            neutral_button("[enter] back", Some(Message::DismissOverlay))
+            neutral_button("[enter] back", Message::DismissOverlay)
         ],
     ]
     .spacing(14);

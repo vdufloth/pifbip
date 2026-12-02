@@ -1,87 +1,77 @@
 //! Background video decoding for the preview pane.
 //!
-//! A dedicated OS thread runs the blocking ffmpeg frame pipeline from
-//! `pifbip-core` and stashes the most recent rgb24 frame behind a mutex. The
-//! iced app polls it on a timer (never blocking the UI thread) and converts the
-//! latest frame to an image handle. Dropping the stream signals the thread to
-//! kill ffmpeg and exit.
+//! A dedicated OS thread runs the blocking ffmpeg pipeline from
+//! `pifbip-core`, turns each rgba frame into an image handle and keeps only
+//! the most recent one. The app polls it on a timer (never blocking the UI
+//! thread). Dropping the stream signals the thread to kill ffmpeg and exit.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use pifbip_core::{FrameSize, read_frame_rgb, spawn_ffmpeg};
+use iced::widget::image;
+use pifbip_core::{FrameSize, read_frame, spawn_ffmpeg};
 
-pub const VIDEO_W: usize = 800;
-pub const VIDEO_H: usize = 600;
-const SIZE: FrameSize = FrameSize {
-    w: VIDEO_W,
-    h: VIDEO_H,
-};
+/// Decode pace, and how often the app polls for a new frame (~30 fps).
+pub const FRAME_INTERVAL: Duration = Duration::from_millis(33);
+const SIZE: FrameSize = FrameSize { w: 800, h: 600 };
+
+type LatestFrame = Arc<Mutex<Option<image::Handle>>>;
 
 pub struct VideoStream {
-    latest: Arc<Mutex<Option<Vec<u8>>>>,
+    latest: LatestFrame,
     stop: Arc<AtomicBool>,
 }
 
 impl VideoStream {
     /// Start decoding `path`, looping the video until dropped.
     pub fn start(path: PathBuf) -> Self {
-        let latest: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
+        let latest = LatestFrame::default();
         let stop = Arc::new(AtomicBool::new(false));
-        let latest_w = latest.clone();
-        let stop_w = stop.clone();
-
-        thread::spawn(move || {
-            let mut child = match spawn_ffmpeg(&path, SIZE) {
-                Some(c) => c,
-                None => return,
-            };
-            loop {
-                if stop_w.load(Ordering::Relaxed) {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return;
-                }
-                match read_frame_rgb(&mut child, SIZE) {
-                    Some(frame) => {
-                        if let Ok(mut slot) = latest_w.lock() {
-                            *slot = Some(frame);
-                        }
-                    }
-                    None => {
-                        // EOF — loop the video by respawning ffmpeg.
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        if stop_w.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        match spawn_ffmpeg(&path, SIZE) {
-                            Some(c) => child = c,
-                            None => return,
-                        }
-                        continue;
-                    }
-                }
-                thread::sleep(Duration::from_millis(33));
-            }
-        });
-
+        let (latest_w, stop_w) = (latest.clone(), stop.clone());
+        thread::spawn(move || decode_loop(&path, &latest_w, &stop_w));
         Self { latest, stop }
     }
 
-    /// Take the most recent decoded frame (rgb24), if a new one is available.
-    pub fn take_frame(&self) -> Option<Vec<u8>> {
+    /// Take the most recent decoded frame, if a new one is available.
+    pub fn take_frame(&self) -> Option<image::Handle> {
         self.latest.lock().ok().and_then(|mut slot| slot.take())
     }
 }
 
 impl Drop for VideoStream {
     fn drop(&mut self) {
-        // Signal the worker to stop; it kills ffmpeg and exits after its next
-        // frame read. Detached (no join) so navigation never blocks the UI.
+        // The worker kills ffmpeg and exits after its next frame read.
+        // Detached (no join) so navigation never blocks the UI.
         self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Play `path` over and over (respawning ffmpeg at each end) until stopped.
+fn decode_loop(path: &Path, latest: &LatestFrame, stop: &AtomicBool) {
+    while !stop.load(Ordering::Relaxed) {
+        let Some(mut child) = spawn_ffmpeg(path, SIZE) else {
+            return;
+        };
+        play(&mut child, latest, stop);
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// Publish frames until the video ends or `stop` is set.
+fn play(child: &mut Child, latest: &LatestFrame, stop: &AtomicBool) {
+    while !stop.load(Ordering::Relaxed) {
+        let Some(rgba) = read_frame(child, SIZE) else {
+            return;
+        };
+        let frame = image::Handle::from_rgba(SIZE.w as u32, SIZE.h as u32, rgba);
+        if let Ok(mut slot) = latest.lock() {
+            *slot = Some(frame);
+        }
+        thread::sleep(FRAME_INTERVAL);
     }
 }

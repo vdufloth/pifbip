@@ -100,10 +100,9 @@ pub fn open_session(
     depth: u16,
 ) -> Task<OpenResult> {
     off_thread(move || {
-        let options = SshOptions::default();
-        let origin = Location::open(&origin, &options).map_err(|e| format!("origin: {e}"))?;
-        let destination =
-            Location::open(&destination, &options).map_err(|e| format!("destination: {e}"))?;
+        let (origin, destination) =
+            Location::open_pair(&origin, &destination, &SshOptions::default())
+                .map_err(|e| e.to_string())?;
         let session = SortSession::open(origin, destination, depth).map_err(|e| e.to_string())?;
         let snapshot = Snapshot::of(&session);
         Ok((SessionRef::new(session), snapshot))

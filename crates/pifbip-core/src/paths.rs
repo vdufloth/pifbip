@@ -1,0 +1,56 @@
+//! Home and XDG directory lookups shared by every crate, so `~` expansion and
+//! `~` abbreviation (inverse operations) live side by side.
+
+use std::path::{Path, PathBuf};
+
+/// `$HOME`, if set.
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
+/// An XDG base directory: `$<var>`, else `$HOME/<fallback>`.
+///
+/// ```
+/// let config = pifbip_core::paths::xdg_dir("XDG_CONFIG_HOME", ".config");
+/// assert!(config.is_some() || std::env::var_os("HOME").is_none());
+/// ```
+pub fn xdg_dir(var: &str, fallback: &str) -> Option<PathBuf> {
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|home| home.join(fallback)))
+}
+
+/// Expand a leading `~` or `~/` to the home folder; other input is unchanged.
+pub fn expand_home(input: &str) -> PathBuf {
+    match (input, home_dir()) {
+        ("~", Some(home)) => home,
+        (_, Some(home)) if input.starts_with("~/") => home.join(&input[2..]),
+        _ => PathBuf::from(input),
+    }
+}
+
+/// Abbreviate a path under the home folder with `~`, e.g. `~/Downloads`.
+pub fn collapse_home(path: &Path) -> String {
+    let Some(home) = home_dir() else {
+        return path.display().to_string();
+    };
+    match path.strip_prefix(&home) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expand_and_collapse_are_inverse() {
+        let Some(home) = home_dir() else { return };
+        assert_eq!(expand_home("~/d"), home.join("d"));
+        assert_eq!(collapse_home(&home.join("d")), "~/d");
+        assert_eq!(collapse_home(&home), "~");
+        assert_eq!(expand_home("/abs"), PathBuf::from("/abs"));
+    }
+}

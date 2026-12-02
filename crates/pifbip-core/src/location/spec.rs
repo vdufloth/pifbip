@@ -4,6 +4,8 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::paths::expand_home;
+
 /// What the user typed, before any connection is made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocationSpec {
@@ -107,15 +109,6 @@ fn remote_path(path: &str) -> PathBuf {
     match path {
         "" | "~" => PathBuf::from("."),
         _ => PathBuf::from(path.strip_prefix("~/").unwrap_or(path)),
-    }
-}
-
-fn expand_home(input: &str) -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    match (input, home) {
-        ("~", Some(home)) => home,
-        (_, Some(home)) if input.starts_with("~/") => home.join(&input[2..]),
-        _ => PathBuf::from(input),
     }
 }
 

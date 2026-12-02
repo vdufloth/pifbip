@@ -11,7 +11,7 @@ use crossterm::{
     terminal::{Clear, ClearType},
 };
 
-use pifbip_core::{Location, Outcome, SortSession, format_size};
+use pifbip_core::{Location, LocationSpec, Outcome, SortSession, SshOptions, format_size};
 use preview::{ImageMode, has_chafa, show_preview};
 use prompt::{PromptResult, ask_destination};
 
@@ -51,32 +51,18 @@ fn main() {
 
     let args = Args::parse();
 
-    let origin = match args.origin.canonicalize() {
-        Ok(p) => p,
+    // Previews read local paths directly, so the terminal version stays local.
+    let (origin, destination) = match Location::open_pair(
+        &LocationSpec::Local(args.origin),
+        &LocationSpec::Local(args.destination),
+        &SshOptions::default(),
+    ) {
+        Ok(pair) => pair,
         Err(e) => {
-            eprintln!("Error: origin '{}': {}", args.origin.display(), e);
+            eprintln!("Error: {e}");
             process::exit(1);
         }
     };
-    let destination = match args.destination.canonicalize() {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("Error: destination '{}': {}", args.destination.display(), e);
-            process::exit(1);
-        }
-    };
-
-    if !origin.is_dir() {
-        eprintln!("Error: origin '{}' is not a directory", origin.display());
-        process::exit(1);
-    }
-    if !destination.is_dir() {
-        eprintln!(
-            "Error: destination '{}' is not a directory",
-            destination.display()
-        );
-        process::exit(1);
-    }
 
     let image_mode = match args.image_mode {
         ImageModeArg::Chafa => ImageMode::Chafa,
@@ -93,11 +79,7 @@ fn main() {
         }
     };
 
-    let mut session = match SortSession::open(
-        Location::local(origin),
-        Location::local(destination),
-        args.depth,
-    ) {
+    let mut session = match SortSession::open(origin, destination, args.depth) {
         Ok(session) => session,
         Err(e) => {
             eprintln!("Error: reading folders: {e}");

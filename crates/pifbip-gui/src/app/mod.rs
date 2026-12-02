@@ -11,7 +11,6 @@ mod sorting_view;
 mod snapshot_tests;
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use iced::widget::{operation, stack};
 use iced::{Element, Subscription, Task};
@@ -19,13 +18,12 @@ use iced::{Element, Subscription, Task};
 use pifbip_core::LocationSpec;
 
 use crate::recent::{self, Recent};
+use crate::video::FRAME_INTERVAL;
 use crate::widgets::{connecting_modal, error_modal};
 use crate::worker::{self, OpenResult};
 use message::{KeyPress, Message, SortMsg, key_listener};
 use setup::SetupForm;
 use sorting::Sorting;
-
-const VIDEO_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 
 /// Startup values from the command line; `None` falls back to recent.toml.
 #[derive(Debug, Clone, Default)]
@@ -74,9 +72,11 @@ impl App {
                 self.overlay = None;
                 Task::none()
             }
-            Message::NewSession => {
+            Message::ToSetup => {
+                // Back to the origin/destination screen; dropping the
+                // session closes its SSH connections.
                 self.sorting = None;
-                Task::none()
+                operation::focus_next()
             }
             Message::Quit => self.quit(),
         }
@@ -88,8 +88,7 @@ impl App {
         if !plays_video {
             return keys;
         }
-        let frames =
-            iced::time::every(VIDEO_FRAME_INTERVAL).map(|_| Message::Sort(SortMsg::VideoTick));
+        let frames = iced::time::every(FRAME_INTERVAL).map(|_| Message::Sort(SortMsg::VideoTick));
         Subscription::batch([keys, frames])
     }
 
@@ -159,6 +158,7 @@ impl App {
         }
         match &mut self.sorting {
             Some(sorting) if sorting.snapshot.is_done() => self.on_done_key(key),
+            Some(_) if key == KeyPress::Escape => self.update(Message::ToSetup),
             Some(sorting) => sorting.on_key(key),
             None if key == KeyPress::Tab => operation::focus_next(),
             None => Task::none(),
@@ -174,12 +174,16 @@ impl App {
     }
 
     fn on_done_key(&mut self, key: KeyPress) -> Task<Message> {
-        match key {
-            KeyPress::Letter('z') | KeyPress::CtrlZ | KeyPress::Left => {
+        let letter = match key {
+            KeyPress::Letter(c) => Some(c.to_ascii_lowercase()),
+            _ => None,
+        };
+        match (key, letter) {
+            (KeyPress::CtrlZ | KeyPress::Left, _) | (_, Some('z')) => {
                 self.update(Message::Sort(SortMsg::Back))
             }
-            KeyPress::Letter('n') => self.update(Message::NewSession),
-            KeyPress::Letter('q') => self.quit(),
+            (_, Some('n')) => self.update(Message::ToSetup),
+            (_, Some('q')) => self.quit(),
             _ => Task::none(),
         }
     }
