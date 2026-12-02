@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/vdufloth/pifbip/compare/v1.0.1...v1.1.0) (2026-12-02)
+
+
+### Features
+
+* folder rename (Ctrl+R), Enter moves to selected, Ctrl+N new folder, Space skips ([#10](https://github.com/vdufloth/pifbip/issues/10)) ([e2bbdaf](https://github.com/vdufloth/pifbip/commit/e2bbdaf500ab246d48d316ddcfd528d115daa382))
+
 ## [1.0.1](https://github.com/vdufloth/pifbip/compare/v1.0.0...v1.0.1) (2026-12-02)
 
 
