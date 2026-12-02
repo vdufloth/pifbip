@@ -32,69 +32,12 @@ fn collect_recursive(dir: &Path, max_depth: u16, current_depth: u16, result: &mu
     }
 }
 
-/// Returns subdirs: most recently used first (latest → oldest), then remaining alphabetically.
-/// `recent` vec: index 0 = latest used, index 1 = second latest, etc.
-pub fn get_subdirs(destination: &Path, recent: &[String]) -> Vec<String> {
-    let mut dirs: Vec<String> = fs::read_dir(destination)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|name| !name.starts_with('.'))
-        .collect();
-    dirs.sort(); // alphabetical base
-
-    // Example: recent = ["sports", "fruits", "instruments"]
-    // Result:  ["sports", "fruits", "instruments", ...remaining alphabetical...]
-    let mut result: Vec<String> = Vec::with_capacity(dirs.len());
-    for r in recent {
-        if let Some(pos) = dirs.iter().position(|d| d == r) {
-            result.push(dirs.remove(pos));
-        }
-    }
-    result.extend(dirs);
-    result
-}
-
-pub fn rename_subdir(destination: &Path, old_name: &str, new_name: &str) -> io::Result<()> {
-    let old_path = destination.join(old_name);
-    let new_path = destination.join(new_name);
-    fs::rename(old_path, new_path)
-}
-
-pub fn resolve_collision(dest_file: &Path) -> PathBuf {
-    if !dest_file.exists() {
-        return dest_file.to_path_buf();
-    }
-
-    let stem = dest_file
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
-    let ext = dest_file
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
-    let parent = dest_file.parent().unwrap_or(Path::new("."));
-
-    let mut counter = 1u32;
-    loop {
-        let candidate = parent.join(format!("{}_{}{}", stem, counter, ext));
-        if !candidate.exists() {
-            return candidate;
-        }
-        counter += 1;
-    }
-}
-
 pub fn move_file(src: &Path, dst: &Path) -> io::Result<()> {
     match fs::rename(src, dst) {
         Ok(()) => Ok(()),
         Err(e) => {
-            // Cross-device move: fall back to copy + delete
-            if e.raw_os_error() == Some(18) {
+            // Cross-device move (EXDEV): fall back to copy + delete
+            if e.kind() == io::ErrorKind::CrossesDevices {
                 fs::copy(src, dst)?;
                 fs::remove_file(src)?;
                 Ok(())
@@ -189,42 +132,6 @@ mod tests {
         assert_eq!(
             rel_paths(root, collect_files(root, 2)),
             vec!["sub/deeper/two.txt", "sub/one.txt", "top.txt"]
-        );
-    }
-
-    #[test]
-    fn get_subdirs_prioritizes_recent_dirs_then_remaining_alphabetically() {
-        let tmp = TestDir::new("get-subdirs");
-        let root = tmp.path();
-
-        fs::create_dir_all(root.join("documents")).unwrap();
-        fs::create_dir_all(root.join("fruits")).unwrap();
-        fs::create_dir_all(root.join("instruments")).unwrap();
-        fs::create_dir_all(root.join("sports")).unwrap();
-        fs::create_dir_all(root.join(".hidden")).unwrap();
-
-        let recent = vec![
-            "sports".to_string(),
-            "fruits".to_string(),
-            "missing".to_string(),
-        ];
-        assert_eq!(
-            get_subdirs(root, &recent),
-            vec!["sports", "fruits", "documents", "instruments"]
-        );
-    }
-
-    #[test]
-    fn resolve_collision_adds_incrementing_suffix_before_extension() {
-        let tmp = TestDir::new("resolve-collision");
-        let root = tmp.path();
-
-        write_file(&root.join("report.txt"));
-        write_file(&root.join("report_1.txt"));
-
-        assert_eq!(
-            resolve_collision(&root.join("report.txt")),
-            root.join("report_2.txt")
         );
     }
 }

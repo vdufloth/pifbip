@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use pifbip_core::{read_frame_rgb, spawn_ffmpeg, FrameSize};
+use pifbip_core::{FrameSize, read_frame_rgb, spawn_ffmpeg};
 
 pub const VIDEO_W: usize = 800;
 pub const VIDEO_H: usize = 600;

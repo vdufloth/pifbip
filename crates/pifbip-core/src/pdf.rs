@@ -42,11 +42,7 @@ pub fn render_pdf_page(filepath: &std::path::Path) -> Option<PathBuf> {
         Ok(o) if o.status.success() => {
             // pdftoppm appends "-1.png" for the single rendered page.
             let png = PathBuf::from(format!("{}-1.png", prefix_str));
-            if png.exists() {
-                Some(png)
-            } else {
-                None
-            }
+            if png.exists() { Some(png) } else { None }
         }
         _ => None,
     }

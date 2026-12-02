@@ -2,6 +2,7 @@
 name = "pifbip-gui"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Put In Folder By Interactive Prompt — desktop GUI file sorter"
 
@@ -13,5 +14,12 @@ path = "src/main.rs"
 pifbip-core.workspace = true
 clap.workspace = true
 mime_guess.workspace = true
-iced = { version = "0.13", features = ["image", "svg", "tokio", "advanced"] }
+iced = { version = "0.14", features = ["image", "svg", "tokio", "advanced"] }
 rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+
+[dev-dependencies]
+tempfile = "3"
+iced_test = "0.14"
+png = "0.18"

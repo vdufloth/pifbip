@@ -1,6 +1,5 @@
 mod preview;
 mod prompt;
-mod viewer;
 
 use std::path::PathBuf;
 use std::process;
@@ -12,17 +11,15 @@ use crossterm::{
     terminal::{Clear, ClearType},
 };
 
-use pifbip_core::{format_size, has_ffmpeg, has_pdftoppm, Outcome, SortSession};
-use preview::{has_chafa, show_preview, ImageMode};
-use prompt::{ask_destination, PromptResult};
-use viewer::PreviewWindow;
+use pifbip_core::{Location, Outcome, SortSession, format_size};
+use preview::{ImageMode, has_chafa, show_preview};
+use prompt::{PromptResult, ask_destination};
 
 #[derive(Clone, ValueEnum)]
 enum ImageModeArg {
     Auto,
     Chafa,
     Viuer,
-    Windowed,
 }
 
 #[derive(Parser)]
@@ -39,7 +36,7 @@ struct Args {
     #[arg(short, long, default_value_t = 0)]
     depth: u16,
 
-    /// Image preview mode: auto (chafa if available, else viuer), chafa, viuer, or windowed (GUI preview window)
+    /// Image preview mode: auto (chafa if available, else viuer), chafa, or viuer. For full-resolution previews use pifbip-gui
     #[arg(long, value_enum, default_value_t = ImageModeArg::Auto)]
     image_mode: ImageModeArg,
 }
@@ -84,31 +81,29 @@ fn main() {
     let image_mode = match args.image_mode {
         ImageModeArg::Chafa => ImageMode::Chafa,
         ImageModeArg::Viuer => ImageMode::Viuer,
-        ImageModeArg::Windowed => ImageMode::Windowed,
         ImageModeArg::Auto => {
             if has_chafa() {
                 ImageMode::Chafa
             } else {
-                eprintln!("Note: chafa not found, using built-in viewer (install chafa for higher quality)");
+                eprintln!(
+                    "Note: chafa not found, using built-in viewer (install chafa for higher quality)"
+                );
                 ImageMode::Viuer
             }
         }
     };
 
-    // Create preview window if windowed mode
-    let viewer = if matches!(image_mode, ImageMode::Windowed) {
-        if !has_ffmpeg() {
-            eprintln!("Note: ffmpeg not found, video playback won't work");
+    let mut session = match SortSession::open(
+        Location::local(origin),
+        Location::local(destination),
+        args.depth,
+    ) {
+        Ok(session) => session,
+        Err(e) => {
+            eprintln!("Error: reading folders: {e}");
+            process::exit(1);
         }
-        if !has_pdftoppm() {
-            eprintln!("Note: pdftoppm not found, PDF preview won't work (install poppler-utils)");
-        }
-        Some(PreviewWindow::new())
-    } else {
-        None
     };
-
-    let mut session = SortSession::new(&origin, destination, args.depth);
     let total = session.total();
 
     if total == 0 {
@@ -123,6 +118,8 @@ fn main() {
     );
 
     let mut stdout = std::io::stdout();
+    // Shown after the next screen clear; a failed move stays on the same file.
+    let mut last_error: Option<String> = None;
 
     while !session.is_done() {
         let Some(current_path) = session.current() else {
@@ -151,17 +148,28 @@ fn main() {
             p.total
         );
         println!("Size: {}", format_size(size));
+        if let Some(error) = last_error.take() {
+            println!("\x1b[31mError: {error}\x1b[0m");
+        }
         println!();
 
         // Preview
-        show_preview(&current_path, &image_mode, viewer.as_ref());
+        show_preview(&current_path, &image_mode);
         println!();
 
         // Hint and prompt
-        println!("\x1b[2mMoved: {}  Skipped: {}  |  Tab=accept  Up/Down=navigate  Left=undo  Right=skip  Ctrl+R=rename  Esc=quit\x1b[0m", p.moved, p.skipped);
+        println!(
+            "\x1b[2mMoved: {}  Skipped: {}  |  Tab=accept  Up/Down=navigate  Left=undo  Right=skip  Ctrl+R=rename  Esc=quit\x1b[0m",
+            p.moved, p.skipped
+        );
+        // Pick up folders created or renamed outside pifbip since the last file.
+        let _ = session.refresh_subdirs();
         let existing_dirs = session.subdir_listing();
-        let dest = session.destination().to_path_buf();
-        match ask_destination(&existing_dirs, &dest) {
+        let answer = {
+            let mut rename = |old: &str, new: &str| session.rename_subdir(old, new);
+            ask_destination(&existing_dirs, &mut rename)
+        };
+        match answer {
             PromptResult::Input(subfolder) => match session.move_to(&subfolder) {
                 Outcome::Moved {
                     subfolder,
@@ -169,24 +177,21 @@ fn main() {
                 } => {
                     println!("  Moved -> {}/{}", subfolder, dest_name);
                 }
-                Outcome::MoveError(e) => eprintln!("  Error {}", e),
+                Outcome::MoveError(e) => last_error = Some(e),
                 _ => {}
             },
             PromptResult::Skip => match session.skip() {
-                Outcome::MoveError(e) => eprintln!("  Error {}", e),
+                Outcome::MoveError(e) => last_error = Some(e),
                 _ => println!("  Skipped."),
             },
             PromptResult::GoBack => match session.go_back() {
                 Outcome::AtStart => println!("  Already at the first file."),
-                Outcome::MoveError(e) => eprintln!("  Error {}", e),
+                Outcome::MoveError(e) => last_error = Some(e),
                 _ => {}
             },
             PromptResult::Interrupted => break,
         }
     }
-
-    // viewer is dropped here, closing the preview window
-    drop(viewer);
 
     let p = session.progress();
     println!(

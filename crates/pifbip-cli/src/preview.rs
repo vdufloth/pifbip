@@ -3,9 +3,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::Command;
 
-use pifbip_core::{detect_kind, format_size, render_pdf_page, FileKind};
-
-use crate::viewer::PreviewWindow;
+use pifbip_core::{FileKind, detect_kind, format_size, render_pdf_page};
 
 const HEAD_LINES: usize = 10;
 const TAIL_LINES: usize = 10;
@@ -15,7 +13,6 @@ const MAX_READ_BYTES: u64 = 64 * 1024;
 pub enum ImageMode {
     Chafa,
     Viuer,
-    Windowed,
 }
 
 pub fn has_chafa() -> bool {
@@ -26,33 +23,17 @@ pub fn has_chafa() -> bool {
         .unwrap_or(false)
 }
 
-pub fn show_preview(filepath: &Path, image_mode: &ImageMode, viewer: Option<&PreviewWindow>) {
-    let kind = detect_kind(filepath);
-
-    match kind {
-        FileKind::Image => preview_image(filepath, image_mode, viewer),
-        FileKind::Video => preview_video(filepath, image_mode, viewer),
-        FileKind::Pdf => preview_pdf(filepath, image_mode, viewer),
-        FileKind::Text => {
-            if matches!(image_mode, ImageMode::Windowed) {
-                if let Some(v) = viewer {
-                    v.clear();
-                }
-            }
-            preview_text(filepath);
-        }
-        FileKind::Other => {
-            if matches!(image_mode, ImageMode::Windowed) {
-                if let Some(v) = viewer {
-                    v.clear();
-                }
-            }
-            preview_other(filepath);
-        }
+pub fn show_preview(filepath: &Path, image_mode: &ImageMode) {
+    match detect_kind(filepath) {
+        FileKind::Image => preview_image(filepath, image_mode),
+        FileKind::Pdf => preview_pdf(filepath, image_mode),
+        FileKind::Text => preview_text(filepath),
+        // Terminal mode cannot play video; the GUI (pifbip-gui) does.
+        FileKind::Video | FileKind::Other => preview_other(filepath),
     }
 }
 
-fn preview_image(filepath: &Path, image_mode: &ImageMode, viewer: Option<&PreviewWindow>) {
+fn preview_image(filepath: &Path, image_mode: &ImageMode) {
     let (term_width, term_height) = crossterm::terminal::size().unwrap_or((80, 24));
 
     let reserved = 17u16;
@@ -63,14 +44,6 @@ fn preview_image(filepath: &Path, image_mode: &ImageMode, viewer: Option<&Previe
     };
 
     match image_mode {
-        ImageMode::Windowed => {
-            if let Some(v) = viewer {
-                v.show_image(filepath);
-                println!("  (preview in window)");
-            } else {
-                preview_other(filepath);
-            }
-        }
         ImageMode::Chafa => {
             if !preview_image_chafa(filepath, term_width, img_height) {
                 preview_other(filepath);
@@ -90,25 +63,9 @@ fn preview_image(filepath: &Path, image_mode: &ImageMode, viewer: Option<&Previe
     }
 }
 
-fn preview_video(filepath: &Path, image_mode: &ImageMode, viewer: Option<&PreviewWindow>) {
-    match image_mode {
-        ImageMode::Windowed => {
-            if let Some(v) = viewer {
-                v.play_video(filepath);
-                println!("  (video playing in window)");
-            } else {
-                preview_other(filepath);
-            }
-        }
-        _ => {
-            preview_other(filepath);
-        }
-    }
-}
-
-fn preview_pdf(filepath: &Path, image_mode: &ImageMode, viewer: Option<&PreviewWindow>) {
+fn preview_pdf(filepath: &Path, image_mode: &ImageMode) {
     if let Some(png_path) = render_pdf_page(filepath) {
-        preview_image(&png_path, image_mode, viewer);
+        preview_image(&png_path, image_mode);
         let _ = fs::remove_file(&png_path);
     } else {
         preview_other(filepath);

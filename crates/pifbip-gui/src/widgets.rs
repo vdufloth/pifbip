@@ -1,0 +1,174 @@
+//! Small view building blocks shared by every screen, so the 8-bit styling
+//! is applied consistently.
+
+use iced::widget::{Space, button, center, column, container, opaque, row, svg, text};
+use iced::{Alignment, Color, Element, Length};
+
+use crate::app::message::Message;
+use crate::theme;
+
+const WORDMARK_SVG: &[u8] = include_bytes!("../assets/pifbip-wordmark.svg");
+
+/// Bold label and button text size.
+pub const LABEL_SIZE: u32 = 13;
+/// Body text size.
+pub const BODY_SIZE: u32 = 15;
+const WORDMARK_ASPECT: f32 = 308.0 / 65.0;
+
+/// Shorten `label` to at most `max_chars` characters by cutting from the
+/// start, so the most specific part of a path stays visible.
+///
+/// ```ignore
+/// assert_eq!(elide_start("/home/me/photos/2026", 10), "…otos/2026");
+/// ```
+pub fn elide_start(label: &str, max_chars: usize) -> String {
+    let count = label.chars().count();
+    if count <= max_chars {
+        return label.to_string();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let tail: String = label.chars().skip(count - keep).collect();
+    format!("…{tail}")
+}
+
+/// Uppercase bold label, e.g. `ORIGIN`.
+pub fn caps_label<'a>(content: &str, color: Color) -> Element<'a, Message> {
+    text(content.to_uppercase())
+        .font(theme::LABEL_FONT)
+        .size(LABEL_SIZE)
+        .color(color)
+        .into()
+}
+
+pub fn body<'a>(content: impl text::IntoFragment<'a>, color: Color) -> Element<'a, Message> {
+    text(content).size(BODY_SIZE).color(color).into()
+}
+
+/// The PIFBIP pixel wordmark at `height` px.
+pub fn wordmark<'a>(height: f32) -> Element<'a, Message> {
+    svg(svg::Handle::from_memory(WORDMARK_SVG))
+        .width(Length::Fixed(height * WORDMARK_ASPECT))
+        .height(Length::Fixed(height))
+        .into()
+}
+
+/// 2px horizontal separator.
+pub fn hrule<'a>() -> Element<'a, Message> {
+    container(
+        Space::new()
+            .width(Length::Fill)
+            .height(Length::Fixed(theme::BORDER_WIDTH)),
+    )
+    .style(theme::rule)
+    .into()
+}
+
+fn label_button<'a>(label: &str, on_press: Option<Message>) -> button::Button<'a, Message> {
+    button(
+        text(label.to_uppercase())
+            .font(theme::LABEL_FONT)
+            .size(LABEL_SIZE),
+    )
+    .padding([10, 14])
+    .on_press_maybe(on_press)
+}
+
+/// Brand-colored call to action; `None` renders it disabled.
+pub fn primary_button<'a>(label: &str, on_press: Option<Message>) -> Element<'a, Message> {
+    label_button(label, on_press)
+        .style(theme::primary_button)
+        .into()
+}
+
+pub fn neutral_button<'a>(label: &str, on_press: Option<Message>) -> Element<'a, Message> {
+    label_button(label, on_press)
+        .style(theme::neutral_button)
+        .into()
+}
+
+/// `[ENTER] move  [CTRL+S] or [→] skip …` — keys in brand color, actions
+/// muted. Alternative keys are written `"CTRL+S or →"` and each gets its own
+/// brackets, so only real keys are highlighted.
+pub fn key_hints<'a>(hints: &[(&str, &str)]) -> Element<'a, Message> {
+    let mut line = row![].spacing(18).align_y(Alignment::Center);
+    for (keys, action) in hints {
+        let mut hint = row![].spacing(6);
+        for (position, key) in keys.split(" or ").enumerate() {
+            if position > 0 {
+                hint = hint.push(body("or", theme::MUTED));
+            }
+            hint = hint.push(body(format!("[{key}]"), theme::PRIMARY));
+        }
+        line = line.push(hint.push(body(action.to_string(), theme::MUTED)));
+    }
+    line.wrap().into()
+}
+
+/// A modal box centered over the whole window that swallows clicks behind it.
+pub fn modal<'a>(content: Element<'a, Message>, alert: bool) -> Element<'a, Message> {
+    let style = if alert {
+        theme::alert_panel
+    } else {
+        theme::panel
+    };
+    let dialog = container(content).padding(24).max_width(560).style(style);
+    opaque(center(dialog).style(|_theme| {
+        container::Style {
+            background: Some(
+                Color {
+                    a: 0.75,
+                    ..theme::BG
+                }
+                .into(),
+            ),
+            ..container::Style::default()
+        }
+    }))
+}
+
+/// "CONNECTING TO nas …" box.
+pub fn connecting_modal<'a>(target: &str) -> Element<'a, Message> {
+    let content = column![
+        caps_label(&format!("connecting to {target} …"), theme::TEXT),
+        body("ssh handshake, then scanning folders", theme::MUTED),
+    ]
+    .spacing(14);
+    modal(content.into(), false)
+}
+
+/// "✗ SSH ERROR" box with the reason and how to dismiss it.
+pub fn error_modal<'a>(reason: &str) -> Element<'a, Message> {
+    let content = column![
+        caps_label("✗ cannot start", theme::PRIMARY),
+        body(reason.to_string(), theme::TEXT),
+        body("check the path, ssh-agent and ~/.ssh/config", theme::MUTED),
+        row![
+            Space::new().width(Length::Fill),
+            neutral_button("[enter] back", Some(Message::DismissOverlay))
+        ],
+    ]
+    .spacing(14);
+    modal(content.into(), true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::elide_start;
+
+    #[test]
+    fn short_label_is_unchanged() {
+        assert_eq!(elide_start("~/Downloads", 20), "~/Downloads");
+    }
+
+    #[test]
+    fn long_label_keeps_its_tail_within_the_limit() {
+        let elided = elide_start("/home/me/photos/2026", 10);
+        assert_eq!(elided, "…otos/2026");
+        assert_eq!(elided.chars().count(), 10);
+    }
+
+    #[test]
+    fn multibyte_characters_count_as_one() {
+        assert_eq!(elide_start("fotos/ação/🎉", 6), "…ção/🎉");
+    }
+}

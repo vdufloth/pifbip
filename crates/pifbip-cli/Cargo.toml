@@ -2,6 +2,7 @@
 name = "pifbip-cli"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Put In Folder By Interactive Prompt — terminal file sorter"
 
@@ -17,4 +18,3 @@ crossterm = "0.28"
 fuzzy-matcher.workspace = true
 viuer = "0.8"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff", "ico"] }
-minifb = "0.28"

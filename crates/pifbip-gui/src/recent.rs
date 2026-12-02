@@ -1,0 +1,70 @@
+//! Remembers the last origin/destination/depth between runs in
+//! `$XDG_CONFIG_HOME/pifbip/recent.toml`, so the setup screen is pre-filled.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recent {
+    pub origin: String,
+    pub destination: String,
+    pub depth: u16,
+}
+
+/// `$XDG_CONFIG_HOME/pifbip/recent.toml`, falling back to `~/.config`.
+pub fn default_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("pifbip").join("recent.toml"))
+}
+
+/// Read `path`; a missing or unreadable file just means "no history".
+///
+/// ```ignore
+/// let recent = load(&default_path().unwrap());
+/// ```
+pub fn load(path: &Path) -> Recent {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| toml::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save(path: &Path, recent: &Recent) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let text = toml::to_string(recent).map_err(io::Error::other)?;
+    std::fs::write(path, text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn save_then_load_round_trips() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("sub/recent.toml");
+        let recent = Recent {
+            origin: "~/Downloads".into(),
+            destination: "nas:/srv/\"quoted\"".into(),
+            depth: 2,
+        };
+        save(&path, &recent).unwrap();
+        assert_eq!(load(&path), recent);
+    }
+
+    #[test]
+    fn missing_or_corrupt_file_loads_default() {
+        let dir = tempdir().unwrap();
+        assert_eq!(load(&dir.path().join("none.toml")), Recent::default());
+        let bad = dir.path().join("bad.toml");
+        std::fs::write(&bad, "not = [valid").unwrap();
+        assert_eq!(load(&bad), Recent::default());
+    }
+}

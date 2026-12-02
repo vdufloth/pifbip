@@ -1,0 +1,277 @@
+//! Sorting screen (scratch 3.3): header with progress, file list on the left,
+//! preview on the right, "MOVE TO" prompt with suggestions along the bottom.
+
+use iced::widget::text::Wrapping;
+use iced::widget::{
+    Space, button, column, container, image, progress_bar, row, scrollable, text, text_input,
+};
+use iced::{Alignment, ContentFit, Element, Length};
+
+use pifbip_core::FileStatus;
+
+use super::message::{Message, SortMsg};
+use super::sorting::{FILE_LIST_ID, PROMPT_ID, PreviewSlot, ROW_HEIGHT, Sorting, Status};
+use crate::preview::PreviewBody;
+use crate::theme;
+use crate::widgets::{BODY_SIZE, LABEL_SIZE, body, caps_label, elide_start, key_hints, wordmark};
+
+const LIST_WIDTH: f32 = 340.0;
+const SCROLLBAR_GAP: f32 = 6.0;
+const MAX_SUGGESTIONS: usize = 5;
+const PROGRESS_HEIGHT: f32 = 8.0;
+/// Longest origin/destination label shown in the header before eliding.
+const ROUTE_LABEL_CHARS: usize = 44;
+
+pub fn view(sorting: &Sorting) -> Element<'_, Message> {
+    let panes = row![file_list(sorting), preview_pane(sorting)]
+        .spacing(12)
+        .height(Length::Fill);
+    container(column![header(sorting), panes, prompt(sorting)].spacing(12))
+        .padding(14)
+        .style(theme::root)
+        .into()
+}
+
+fn header(sorting: &Sorting) -> Element<'_, Message> {
+    let snap = &sorting.snapshot;
+    let p = snap.progress;
+    let route = text(format!(
+        "{}  ──▶  {}",
+        elide_start(&snap.origin_label, ROUTE_LABEL_CHARS),
+        elide_start(&snap.destination_label, ROUTE_LABEL_CHARS)
+    ))
+    .size(BODY_SIZE)
+    .color(theme::TEXT)
+    .wrapping(Wrapping::None)
+    .width(Length::Fill);
+    let position = text(format!("{} / {}", (p.index + 1).min(p.total), p.total))
+        .font(theme::LABEL_FONT)
+        .size(LABEL_SIZE)
+        .color(theme::PRIMARY)
+        .wrapping(Wrapping::None);
+    let top = row![wordmark(20.0), route, position]
+        .spacing(18)
+        .align_y(Alignment::Center);
+
+    let done = (p.moved + p.skipped) as f32;
+    let bar = progress_bar(0.0..=p.total.max(1) as f32, done)
+        .girth(PROGRESS_HEIGHT)
+        .style(theme::progress);
+    let counts = body(
+        format!("moved {} · skipped {}", p.moved, p.skipped),
+        theme::MUTED,
+    );
+    column![
+        top,
+        row![bar, counts].spacing(14).align_y(Alignment::Center)
+    ]
+    .spacing(8)
+    .into()
+}
+
+fn file_list(sorting: &Sorting) -> Element<'_, Message> {
+    let snap = &sorting.snapshot;
+    let shown = sorting.visible_rows();
+    let hidden_below = snap.names.len() - shown.end;
+    // Spacers stand in for the rows that are not drawn, so the scrollbar and
+    // offsets behave as if every row existed.
+    let mut rows = column![row_spacer(shown.start)];
+    for index in shown.clone() {
+        rows = rows.push(file_row(
+            &snap.names[index],
+            snap.statuses[index],
+            index == snap.progress.index,
+        ));
+    }
+    rows = rows.push(row_spacer(hidden_below));
+    let list = scrollable(rows)
+        .id(FILE_LIST_ID)
+        .height(Length::Fill)
+        // Embedded scrollbar with a gap, so it never covers the status tags.
+        .direction(scrollable::Direction::Vertical(
+            scrollable::Scrollbar::new().spacing(SCROLLBAR_GAP),
+        ))
+        .on_scroll(|viewport| {
+            Message::Sort(SortMsg::ListScrolled {
+                offset: viewport.absolute_offset().y,
+                height: viewport.bounds().height,
+            })
+        });
+    container(column![caps_label("files", theme::MUTED), list].spacing(10))
+        .padding(10)
+        .width(Length::Fixed(LIST_WIDTH))
+        .height(Length::Fill)
+        .style(theme::panel)
+        .into()
+}
+
+fn row_spacer<'a>(rows: usize) -> Element<'a, Message> {
+    Space::new()
+        .width(Length::Fill)
+        .height(Length::Fixed(rows as f32 * ROW_HEIGHT))
+        .into()
+}
+
+fn file_row(name: &str, status: FileStatus, current: bool) -> Element<'_, Message> {
+    let (marker, name_color, tag) = match (current, status) {
+        (true, _) => ("▶", theme::TEXT, ""),
+        (false, FileStatus::Moved) => (" ", theme::MUTED, "moved"),
+        (false, FileStatus::Skipped) => (" ", theme::MUTED, "skipped"),
+        (false, FileStatus::Pending) => (" ", theme::TEXT, ""),
+    };
+    let line = row![
+        text(marker)
+            .size(BODY_SIZE)
+            .color(theme::PRIMARY)
+            .width(Length::Fixed(16.0)),
+        text(name)
+            .size(BODY_SIZE)
+            .color(name_color)
+            .width(Length::Fill),
+        text(tag).size(BODY_SIZE).color(theme::MUTED),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+    let cell = container(line)
+        .padding([0, 6])
+        .height(Length::Fixed(ROW_HEIGHT))
+        .width(Length::Fill)
+        .align_y(Alignment::Center);
+    if current {
+        cell.style(theme::current_row).into()
+    } else {
+        cell.into()
+    }
+}
+
+fn preview_pane(sorting: &Sorting) -> Element<'_, Message> {
+    let (content, caption) = match &sorting.preview {
+        PreviewSlot::Loading => (body("⇣ loading preview…", theme::MUTED), String::new()),
+        PreviewSlot::Failed(reason) => (body(format!("✗ {reason}"), theme::PRIMARY), String::new()),
+        PreviewSlot::Ready(preview) => (
+            preview_body(sorting, &preview.body, &preview.caption),
+            preview.caption.clone(),
+        ),
+    };
+    let stage = container(content)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill);
+    container(
+        column![stage, body(caption, theme::MUTED)]
+            .spacing(8)
+            .align_x(Alignment::Center),
+    )
+    .padding(12)
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(theme::panel)
+    .into()
+}
+
+fn preview_body<'a>(
+    sorting: &'a Sorting,
+    preview: &'a PreviewBody,
+    caption: &str,
+) -> Element<'a, Message> {
+    match preview {
+        PreviewBody::Image(path) | PreviewBody::Pdf(path) => fitted(image::Handle::from_path(path)),
+        PreviewBody::Video(_) => match &sorting.frame {
+            Some(frame) => fitted(frame.clone()),
+            None => body("starting video…", theme::MUTED),
+        },
+        PreviewBody::Text(content) => scrollable(
+            text(content.as_str())
+                .font(theme::BODY_FONT)
+                .size(BODY_SIZE),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into(),
+        PreviewBody::Other => column![
+            caps_label("no preview", theme::MUTED),
+            body(caption.to_string(), theme::TEXT)
+        ]
+        .spacing(12)
+        .align_x(Alignment::Center)
+        .into(),
+    }
+}
+
+fn fitted<'a>(handle: image::Handle) -> Element<'a, Message> {
+    image(handle)
+        .content_fit(ContentFit::Contain)
+        .filter_method(image::FilterMethod::Linear)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+fn prompt(sorting: &Sorting) -> Element<'_, Message> {
+    let input = text_input("type a folder name (empty = skip)", &sorting.input)
+        .id(PROMPT_ID)
+        .on_input(|value| Message::Sort(SortMsg::InputChanged(value)))
+        .on_submit(Message::Sort(SortMsg::Submit))
+        .size(BODY_SIZE)
+        .padding([6, 10])
+        .style(theme::input);
+    let line = row![caps_label("move to ▶", theme::PRIMARY), input,]
+        .spacing(10)
+        .align_y(Alignment::Center);
+
+    let content = column![
+        line,
+        suggestions(sorting),
+        status_line(&sorting.status),
+        hints()
+    ]
+    .spacing(8);
+    container(content)
+        .padding(12)
+        .width(Length::Fill)
+        .style(theme::panel)
+        .into()
+}
+
+fn suggestions(sorting: &Sorting) -> Element<'_, Message> {
+    let mut list = column![];
+    for (index, name) in sorting.suggestions.iter().take(MAX_SUGGESTIONS).enumerate() {
+        let selected = index == sorting.selected;
+        let marker = if selected { "▌" } else { " " };
+        list = list.push(
+            button(row![text(marker).color(theme::PRIMARY), text(name.as_str())].spacing(6))
+                .on_press(Message::Sort(SortMsg::Pick(index)))
+                .padding([0, 8])
+                .width(Length::Fill)
+                .style(theme::suggestion(selected)),
+        );
+    }
+    let hidden = sorting.suggestions.len().saturating_sub(MAX_SUGGESTIONS);
+    if hidden > 0 {
+        list = list.push(body(
+            format!("  … {hidden} more, keep typing"),
+            theme::MUTED,
+        ));
+    }
+    if sorting.suggestions.is_empty() && !sorting.input.trim().is_empty() {
+        list = list.push(body("  new folder will be created", theme::MUTED));
+    }
+    list.into()
+}
+
+fn status_line(status: &Status) -> Element<'_, Message> {
+    match status {
+        Status::Idle => Space::new().height(Length::Fixed(4.0)).into(),
+        Status::Info(message) => body(message.as_str(), theme::TEXT),
+        Status::Error(reason) => body(format!("✗ {reason}"), theme::PRIMARY),
+    }
+}
+
+fn hints<'a>() -> Element<'a, Message> {
+    key_hints(&[
+        ("ENTER", "move"),
+        ("TAB", "complete"),
+        ("↑↓", "select"),
+        ("CTRL+S or →", "skip"),
+        ("CTRL+Z or ←", "back"),
+    ])
+}

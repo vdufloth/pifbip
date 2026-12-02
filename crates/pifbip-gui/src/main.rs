@@ -1,26 +1,32 @@
 mod app;
+mod preview;
+mod recent;
 mod theme;
 mod video;
-
-use std::path::PathBuf;
+mod widgets;
+mod worker;
 
 use clap::Parser;
+use iced::{Size, window};
 
 use app::{App, Flags};
+
+const WINDOW_SIZE: Size = Size::new(1180.0, 760.0);
+const MIN_WINDOW_SIZE: Size = Size::new(900.0, 600.0);
 
 #[derive(Parser)]
 #[command(name = "pifbip-gui")]
 #[command(about = "Put In Folder By Interactive Prompt — desktop GUI file sorter")]
 struct Args {
-    /// Source folder with files to sort (optional; pick in the GUI otherwise)
-    origin: Option<PathBuf>,
+    /// Source folder: a local path or host:/path over SSH (pick in the GUI otherwise)
+    origin: Option<String>,
 
-    /// Destination folder for sorted files (optional; pick in the GUI otherwise)
-    destination: Option<PathBuf>,
+    /// Destination folder: a local path or host:/path over SSH (pick in the GUI otherwise)
+    destination: Option<String>,
 
     /// How deep to scan source subfolders for files (0=top level only)
-    #[arg(short, long, default_value_t = 0)]
-    depth: u16,
+    #[arg(short, long)]
+    depth: Option<u16>,
 }
 
 fn main() -> iced::Result {
@@ -29,11 +35,18 @@ fn main() -> iced::Result {
         origin: args.origin,
         destination: args.destination,
         depth: args.depth,
+        recent_path: recent::default_path(),
     };
 
-    iced::application("pifbip — file sorter", App::update, App::view)
-        .theme(|_state| theme::theme())
+    iced::application(move || App::new(flags.clone()), App::update, App::view)
+        .title("pifbip")
+        .theme(theme::theme())
         .subscription(App::subscription)
-        .font(include_bytes!("../assets/PressStart2P-Regular.ttf").as_slice())
-        .run_with(move || App::new(flags.clone()))
+        .settings(theme::settings())
+        .window(window::Settings {
+            size: WINDOW_SIZE,
+            min_size: Some(MIN_WINDOW_SIZE),
+            ..window::Settings::default()
+        })
+        .run()
 }

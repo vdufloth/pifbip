@@ -7,13 +7,9 @@ For each file in the source folder, pifbip shows the filename and a preview, the
 pifbip ships as two front-ends over a shared core (`pifbip-core`):
 
 - **`pifbip-cli`** — the terminal experience shown below.
-- **`pifbip-gui`** — a dark-themed desktop window (built with [iced](https://iced.rs)): a file list and destination input with fuzzy autocomplete on the left, and a live preview of images, video, PDFs, and text on the right.
+- **`pifbip-gui`** — a deep-dark, 8-bit styled desktop window (built with [iced](https://iced.rs)): the file list on the left, a full-resolution preview of images, video, PDFs and text on the right, and a "move to" prompt with fuzzy autocomplete. Origin and destination can each be a local folder **or a folder on another machine over SSH**.
 
 ![demo](demo/demo.gif)
-
-### Windowed mode (full resolution preview)
-
-![windowed demo](demo/windowed-demo.gif)
 
 ## Previews
 
@@ -23,13 +19,14 @@ pifbip ships as two front-ends over a shared core (`pifbip-core`):
 
 ## Requirements
 
-- Rust toolchain (for building)
-- No external dependencies — image rendering and fuzzy matching are built in
+- Rust toolchain (for building; `mise install` sets it up from `mise.toml`)
+- Optional: `chafa` (sharper terminal images), `ffmpeg` (GUI video preview), `pdftoppm` from poppler-utils (PDF preview)
+- For SSH locations: the system `ssh` client with key or ssh-agent authentication
 
 ## Installation
 
 ```bash
-cargo build --release
+cargo build --release      # or: mise run build
 ```
 
 This produces both binaries: `target/release/pifbip-cli` and `target/release/pifbip-gui`. Copy either anywhere on your PATH.
@@ -47,7 +44,7 @@ pifbip-cli <source> <destination> [options]
 | Flag | Description |
 |---|---|
 | `-d`, `--depth N` | How many levels deep to scan source subfolders for files. `0` (default) = only top-level files, `1` = include one level of subfolders, etc. |
-| `--image-mode MODE` | Image preview mode: `auto` (default), `chafa`, `viuer`, or `windowed`. `auto` uses chafa if available, otherwise viuer. `windowed` opens a GUI preview window at full resolution. |
+| `--image-mode MODE` | Image preview mode: `auto` (default), `chafa`, or `viuer`. `auto` uses chafa if available, otherwise viuer. For full-resolution previews use `pifbip-gui`. |
 | `-h`, `--help` | Show help message and exit |
 
 ### Examples
@@ -80,22 +77,44 @@ Recently used folders appear first in the suggestion list, so folders you're act
 ### GUI
 
 ```bash
-# Launch and pick folders in the window
-pifbip-gui
+# Launch and fill in the setup screen
+pifbip-gui                                   # or: mise run gui
 
-# …or pre-fill the source/destination from the command line
-pifbip-gui ~/Downloads ~/Sorted -d 2
+# …or pre-fill origin/destination (either may be remote)
+pifbip-gui ~/Downloads nas:/srv/photos/sorted -d 1
 ```
 
-On launch the GUI shows a setup screen with two folder fields (paste a full path or click **Browse…**) and a scan-depth field. After **Start sorting**, the left panel lists the files and a text input offers the same fuzzy autocomplete as the CLI; the right panel previews the current file (image, video, PDF first page, or text). Use the **Move**, **Skip**, and **Back** buttons, or **Enter** to move, **Tab** to accept a suggestion, and **↑/↓** to navigate suggestions.
+1. **Setup** — choose the origin and destination. Each has a **LOCAL / SSH** toggle; typing `host:/path` switches to SSH automatically. **TEST** connects and counts files and folders; **BROWSE** opens the native folder picker (local only). The last values are remembered in `~/.config/pifbip/recent.toml`.
+2. **Sorting** — the file list is on the left (moved/skipped files dimmed, current file marked ▶), the preview on the right. Type a folder in the **MOVE TO** prompt.
+3. **Done** — totals, with **BACK** to revisit the last file, **NEW SESSION**, or **QUIT**.
+
+| Key | Action |
+|---|---|
+| **Enter** | Move to the typed folder (created if missing); empty input skips |
+| **Tab** | Complete the highlighted suggestion |
+| **↑ / ↓** | Select a suggestion |
+| **Ctrl+S** or **→** (empty prompt) | Skip |
+| **Ctrl+Z** or **←** (empty prompt) | Back one file, undoing its move |
+
+### SSH locations
+
+Use scp-style `host:/path`, `user@host:/path`, or any alias from `~/.ssh/config` (`nas:photos` is relative to the remote home). pifbip drives your system `ssh` over a single multiplexed connection, so config aliases, ssh-agent, `known_hosts` and ProxyJump behave as in your terminal. Password prompts are not supported; use keys or an agent.
+
+Moves within one machine are a plain rename. Moves between machines copy the file, verify its size, and only then delete the original, so an interrupted transfer never loses a file. Remote previews are downloaded to `~/.cache/pifbip/` (the next three files are prefetched) and removed when the session ends. The remote side needs a POSIX shell with `find`, `mv`, `mkdir`, `cat` and `wc`.
 
 ## Testing
 
 ```bash
-cargo test
+cargo test            # or: mise run test  (fmt check + clippy + tests, same as CI)
 ```
 
-This runs both the Rust unit tests and an end-to-end interactive CLI scenario defined in `tests/scenarios/demo.toml`.
+This runs the Rust unit tests, an end-to-end interactive CLI scenario defined in `tests/scenarios/demo.toml`, and headless GUI tests that drive the sorting screen with simulated keystrokes. `mise run snapshots` renders every GUI screen to `target/gui-snapshots/*.png` for visual review.
+
+Live SSH tests are skipped unless you point them at a host reachable with key auth that shares this machine's filesystem (e.g. `localhost`):
+
+```bash
+PIFBIP_SSH_TEST_HOST=localhost cargo test -p pifbip-core --test ssh_store
+```
 The `demo/demo.tape` file remains the recorded demo script for VHS.
 
 ## Demo

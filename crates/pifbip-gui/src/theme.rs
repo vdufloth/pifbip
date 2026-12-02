@@ -1,112 +1,208 @@
-//! Dark theme matching the GNOME terminal default grey (#2E3436), with the
-//! pifbip brand primary #FF3C00 (orange-red) and a light-grey selection accent.
+//! "Deep dark 8-bit" theme: near-black terminal surfaces, square 2px borders,
+//! hard pixel shadows, and the pifbip brand orange-red `#FF3C00` as the only
+//! accent. Every widget style the app uses lives here, so the look can be
+//! changed in one place.
 
-use iced::widget::{button, svg};
-use iced::{Background, Border, Color, Theme};
+use iced::widget::{button, container, progress_bar, text_input};
+use iced::{Background, Border, Color, Font, Pixels, Settings, Shadow, Theme, Vector, font};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::from_rgb(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0)
 }
 
-/// GNOME Tango default terminal background, rgb(46, 52, 54).
-pub const BACKGROUND: Color = rgb(0x2E, 0x34, 0x36);
-/// Slightly lighter panel surface for contrast.
-pub const SURFACE: Color = rgb(0x3A, 0x41, 0x43);
-pub const TEXT: Color = rgb(0xD3, 0xD7, 0xCF);
+pub const BG: Color = rgb(0x0B, 0x0B, 0x0C);
+pub const SURFACE: Color = rgb(0x14, 0x14, 0x16);
+pub const RAISED: Color = rgb(0x1C, 0x1C, 0x1F);
+pub const BORDER: Color = rgb(0x2A, 0x2A, 0x2E);
+pub const TEXT: Color = rgb(0xC9, 0xC9, 0xC9);
+pub const MUTED: Color = rgb(0x6E, 0x6E, 0x73);
 /// Brand primary — orange-red.
 pub const PRIMARY: Color = rgb(0xFF, 0x3C, 0x00);
-/// Light-grey selection accent (used to highlight the chosen suggestion).
-pub const SELECTION: Color = rgb(0x6B, 0x74, 0x76);
-pub const DANGER: Color = rgb(0xCC, 0x00, 0x00);
+pub const PRIMARY_DIM: Color = rgb(0x4A, 0x14, 0x00);
+pub const OK: Color = rgb(0x3F, 0xB9, 0x50);
 
-/// The custom dark theme used by the whole application.
+const FONT_FAMILY: &str = "JetBrains Mono";
+/// Uppercase labels, headings and button text (JetBrains Mono Bold, OFL).
+/// The pixel look is kept only in the wordmark SVG; text stays readable.
+pub const LABEL_FONT: Font = Font {
+    weight: font::Weight::Bold,
+    ..Font::with_name(FONT_FAMILY)
+};
+/// Body, lists and text previews (JetBrains Mono Regular, OFL).
+pub const BODY_FONT: Font = Font::with_name(FONT_FAMILY);
+
+pub const BORDER_WIDTH: f32 = 2.0;
+const BODY_TEXT_SIZE: f32 = 15.0;
+const BODY_FONT_BYTES: &[u8] = include_bytes!("../assets/JetBrainsMono-Regular.ttf");
+const LABEL_FONT_BYTES: &[u8] = include_bytes!("../assets/JetBrainsMono-Bold.ttf");
+/// Offset of the hard "pixel" drop shadow under primary buttons.
+const PIXEL_SHADOW: Vector = Vector::new(3.0, 3.0);
+
+/// Embedded fonts and default text settings, shared by the app and the
+/// headless snapshot tests so both render identically.
+pub fn settings() -> Settings {
+    Settings {
+        fonts: vec![BODY_FONT_BYTES.into(), LABEL_FONT_BYTES.into()],
+        default_font: BODY_FONT,
+        default_text_size: Pixels(BODY_TEXT_SIZE),
+        ..Settings::default()
+    }
+}
+
 pub fn theme() -> Theme {
     Theme::custom(
-        "pifbip-dark".to_string(),
+        "pifbip-deep-dark",
         iced::theme::Palette {
-            background: BACKGROUND,
+            background: BG,
             text: TEXT,
             primary: PRIMARY,
-            success: PRIMARY,
-            danger: DANGER,
+            success: OK,
+            warning: PRIMARY,
+            danger: PRIMARY,
         },
     )
 }
 
-/// Full-window background fill (#2E3436).
-pub fn root_panel(_theme: &Theme) -> iced::widget::container::Style {
-    iced::widget::container::Style {
-        background: Some(Background::Color(BACKGROUND)),
-        text_color: Some(TEXT),
-        ..Default::default()
+/// Square border; radius stays 0 everywhere for the 8-bit look.
+fn square(color: Color) -> Border {
+    Border {
+        color,
+        width: BORDER_WIDTH,
+        radius: 0.0.into(),
     }
 }
 
-/// A raised surface panel (left list / preview frame).
-pub fn surface_panel(_theme: &Theme) -> iced::widget::container::Style {
-    iced::widget::container::Style {
-        background: Some(Background::Color(SURFACE)),
-        text_color: Some(TEXT),
-        border: Border {
-            color: rgb(0x29, 0x2E, 0x2F),
-            width: 1.0,
-            radius: 4.0.into(),
-        },
-        ..Default::default()
+fn filled(background: Color, text: Color, border: Color) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(background)),
+        text_color: Some(text),
+        border: square(border),
+        ..container::Style::default()
     }
 }
 
-/// Highlight style for the current file row in the list (brand primary).
-pub fn selected_row(_theme: &Theme) -> iced::widget::container::Style {
-    iced::widget::container::Style {
-        background: Some(Background::Color(PRIMARY)),
-        text_color: Some(BACKGROUND),
-        border: Border {
-            radius: 3.0.into(),
-            ..Border::default()
-        },
-        ..Default::default()
+// --- containers ------------------------------------------------------------
+
+pub fn root(_theme: &Theme) -> container::Style {
+    container::Style {
+        border: Border::default(),
+        ..filled(BG, TEXT, BG)
     }
 }
 
-fn flat_button(bg: Color, fg: Color, status: button::Status) -> button::Style {
-    let bg = match status {
-        button::Status::Hovered | button::Status::Pressed => Color { a: 0.85, ..bg },
-        _ => bg,
-    };
+pub fn panel(_theme: &Theme) -> container::Style {
+    filled(SURFACE, TEXT, BORDER)
+}
+
+/// Error/attention overlay box.
+pub fn alert_panel(_theme: &Theme) -> container::Style {
+    filled(SURFACE, TEXT, PRIMARY)
+}
+
+/// Current row in the file list: dim brand fill with a bright bar look.
+pub fn current_row(_theme: &Theme) -> container::Style {
+    container::Style {
+        border: Border::default(),
+        ..filled(PRIMARY_DIM, TEXT, PRIMARY_DIM)
+    }
+}
+
+/// Thin separator line.
+pub fn rule(_theme: &Theme) -> container::Style {
+    container::Style {
+        border: Border::default(),
+        ..filled(BORDER, TEXT, BORDER)
+    }
+}
+
+// --- buttons ---------------------------------------------------------------
+
+fn pixel_button(background: Color, text: Color, border: Color, shadow: bool) -> button::Style {
     button::Style {
-        background: Some(Background::Color(bg)),
-        text_color: fg,
-        border: Border {
-            radius: 4.0.into(),
-            ..Border::default()
+        background: Some(Background::Color(background)),
+        text_color: text,
+        border: square(border),
+        shadow: if shadow {
+            Shadow {
+                color: PRIMARY_DIM,
+                offset: PIXEL_SHADOW,
+                blur_radius: 0.0,
+            }
+        } else {
+            Shadow::default()
         },
-        ..Default::default()
+        snap: true,
     }
 }
 
-/// A suggestion row: light grey when selected, surface otherwise.
+/// Call to action: brand fill + pixel shadow; "pressed" drops the shadow so
+/// the button looks pushed in.
+pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
+    match status {
+        button::Status::Pressed => pixel_button(PRIMARY, BG, PRIMARY, false),
+        button::Status::Disabled => pixel_button(RAISED, MUTED, BORDER, false),
+        _ => pixel_button(PRIMARY, BG, PRIMARY, true),
+    }
+}
+
+pub fn neutral_button(_theme: &Theme, status: button::Status) -> button::Style {
+    match status {
+        button::Status::Hovered => pixel_button(RAISED, TEXT, PRIMARY, false),
+        button::Status::Disabled => pixel_button(SURFACE, MUTED, BORDER, false),
+        _ => pixel_button(RAISED, TEXT, BORDER, false),
+    }
+}
+
+/// LOCAL / SSH segmented toggle: the active side is filled with the brand.
+pub fn toggle(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| match (active, status) {
+        (true, _) => pixel_button(PRIMARY, BG, PRIMARY, false),
+        (false, button::Status::Hovered) => pixel_button(RAISED, TEXT, PRIMARY, false),
+        (false, _) => pixel_button(SURFACE, MUTED, BORDER, false),
+    }
+}
+
+/// Suggestion row: dim brand when selected, flat otherwise.
 pub fn suggestion(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_t, status| {
-        if selected {
-            flat_button(SELECTION, TEXT, status)
-        } else {
-            flat_button(SURFACE, TEXT, status)
+    move |_theme, status| {
+        let background = match (selected, status) {
+            (true, _) => PRIMARY_DIM,
+            (false, button::Status::Hovered) => RAISED,
+            (false, _) => SURFACE,
+        };
+        let edge = if selected { PRIMARY } else { background };
+        button::Style {
+            border: Border {
+                width: 0.0,
+                ..square(edge)
+            },
+            ..pixel_button(background, TEXT, edge, false)
         }
     }
 }
 
-/// The primary call-to-action button (brand orange).
-pub fn primary_button(_t: &Theme, status: button::Status) -> button::Style {
-    flat_button(PRIMARY, BACKGROUND, status)
+// --- inputs ----------------------------------------------------------------
+
+pub fn input(_theme: &Theme, status: text_input::Status) -> text_input::Style {
+    let edge = match status {
+        text_input::Status::Focused { .. } => PRIMARY,
+        text_input::Status::Hovered => MUTED,
+        _ => BORDER,
+    };
+    text_input::Style {
+        background: Background::Color(RAISED),
+        border: square(edge),
+        icon: MUTED,
+        placeholder: MUTED,
+        value: TEXT,
+        selection: PRIMARY_DIM,
+    }
 }
 
-/// A neutral surface button (Back / Skip / Browse).
-pub fn neutral_button(_t: &Theme, status: button::Status) -> button::Style {
-    flat_button(SURFACE, TEXT, status)
-}
-
-/// Tint a monochrome icon SVG with `color`.
-pub fn icon(color: Color) -> impl Fn(&Theme, svg::Status) -> svg::Style {
-    move |_t, _s| svg::Style { color: Some(color) }
+pub fn progress(_theme: &Theme) -> progress_bar::Style {
+    progress_bar::Style {
+        background: Background::Color(PRIMARY_DIM),
+        bar: Background::Color(PRIMARY),
+        border: Border::default(),
+    }
 }

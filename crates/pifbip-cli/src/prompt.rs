@@ -1,5 +1,4 @@
 use std::io::{self, Write};
-use std::path::Path;
 
 use crossterm::{
     cursor,
@@ -8,8 +7,8 @@ use crossterm::{
     style::{Attribute, SetAttribute},
     terminal::{self, Clear, ClearType},
 };
-use fuzzy_matcher::skim::SkimMatcherV2;
 use fuzzy_matcher::FuzzyMatcher;
+use fuzzy_matcher::skim::SkimMatcherV2;
 
 const PROMPT_LABEL: &str = "Move to folder (empty=skip): ";
 const RENAME_LABEL: &str = "Rename to: ";
@@ -30,7 +29,11 @@ fn max_visible() -> usize {
     available.max(5) // at least 5 items
 }
 
-pub fn ask_destination(existing_dirs: &[String], destination: &Path) -> PromptResult {
+/// Renames a destination subfolder (`old`, `new`); injected so the session
+/// can keep its undo history pointing at the renamed folder.
+pub type RenameFolder<'a> = dyn FnMut(&str, &str) -> io::Result<()> + 'a;
+
+pub fn ask_destination(existing_dirs: &[String], rename: &mut RenameFolder<'_>) -> PromptResult {
     let mut stdout = io::stdout();
     let matcher = SkimMatcherV2::default();
     let max_vis = max_visible();
@@ -194,9 +197,7 @@ pub fn ask_destination(existing_dirs: &[String], destination: &Path) -> PromptRe
                     if let Some(new_name) = rename_inline(&mut stdout, &old_name, prev_drawn_lines)
                     {
                         if !new_name.is_empty() && new_name != old_name {
-                            if let Ok(()) =
-                                pifbip_core::rename_subdir(destination, &old_name, &new_name)
-                            {
+                            if let Ok(()) = rename(&old_name, &new_name) {
                                 // Update local dirs list
                                 if let Some(pos) = dirs.iter().position(|d| d == &old_name) {
                                     dirs[pos] = new_name;
