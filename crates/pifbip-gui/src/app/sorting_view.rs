@@ -281,9 +281,13 @@ fn suggestion_row(name: &str, index: usize, selected: bool) -> Element<'_, Messa
 }
 
 fn status_line<'a>(status: &'a Status, t: &'static Texts) -> Element<'a, Message> {
-    container(status_text(status, t))
-        .height(Length::Fixed(PROMPT_ROW_HEIGHT))
-        .into()
+    // At least one row tall so short states never shift the layout, but
+    // free to grow: errors can wrap and must stay readable.
+    row![
+        Space::new().height(Length::Fixed(PROMPT_ROW_HEIGHT)),
+        status_text(status, t)
+    ]
+    .into()
 }
 
 fn status_text<'a>(status: &'a Status, t: &'static Texts) -> Element<'a, Message> {

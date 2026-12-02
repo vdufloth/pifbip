@@ -64,22 +64,29 @@ fn decode_loop(path: &Path, latest: &LatestFrame, stop: &AtomicBool) {
         let Some(mut child) = spawn_ffmpeg(path, SIZE) else {
             return;
         };
-        play(&mut child, latest, stop);
+        let played = play(&mut child, latest, stop);
         let _ = child.kill();
         let _ = child.wait();
+        if !played {
+            // ffmpeg can't decode this file; respawning would spin forever.
+            return;
+        }
     }
 }
 
 /// Publish frames as ffmpeg delivers them until the video ends or `stop` is
-/// set.
-fn play(child: &mut Child, latest: &LatestFrame, stop: &AtomicBool) {
+/// set. Returns whether any frame was decoded.
+fn play(child: &mut Child, latest: &LatestFrame, stop: &AtomicBool) -> bool {
+    let mut played = false;
     while !stop.load(Ordering::Relaxed) {
         let Some(rgba) = read_frame(child, SIZE) else {
-            return;
+            break;
         };
+        played = true;
         let frame = image::Handle::from_rgba(SIZE.w as u32, SIZE.h as u32, rgba);
         if let Ok(mut slot) = latest.lock() {
             *slot = Some(frame);
         }
     }
+    played
 }

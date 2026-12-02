@@ -11,12 +11,16 @@ use crate::location::{LocalStore, Store};
 pub struct FakeRemoteStore {
     /// Bytes to drop from every upload, to simulate a truncated copy.
     pub truncate_uploads_by: u64,
+    /// Make `create_dir_all` stop with an error after creating only the
+    /// first missing level, like an invalid name deeper in the path.
+    pub fail_nested_mkdir: bool,
 }
 
 impl FakeRemoteStore {
     pub fn healthy() -> Self {
         Self {
             truncate_uploads_by: 0,
+            fail_nested_mkdir: false,
         }
     }
 }
@@ -41,7 +45,17 @@ impl Store for FakeRemoteStore {
         LocalStore.is_dir(path)
     }
     fn create_dir_all(&self, path: &Path) -> io::Result<()> {
-        LocalStore.create_dir_all(path)
+        if !self.fail_nested_mkdir {
+            return LocalStore.create_dir_all(path);
+        }
+        let first_missing = path.ancestors().filter(|p| !p.exists()).last();
+        if let Some(level) = first_missing.filter(|level| *level != path) {
+            fs::create_dir(level)?;
+        }
+        Err(io::Error::other(format!(
+            "cannot create {}",
+            path.display()
+        )))
     }
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         LocalStore.rename(from, to)
