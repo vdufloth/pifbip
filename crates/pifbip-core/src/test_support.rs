@@ -49,6 +49,9 @@ impl Store for FakeRemoteStore {
     fn remove_file(&self, path: &Path) -> io::Result<()> {
         LocalStore.remove_file(path)
     }
+    fn remove_empty_dir(&self, path: &Path) -> io::Result<()> {
+        LocalStore.remove_empty_dir(path)
+    }
     fn file_size(&self, path: &Path) -> io::Result<u64> {
         LocalStore.file_size(path)
     }

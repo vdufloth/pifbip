@@ -21,6 +21,8 @@ const ROWS_ABOVE_CURRENT: f32 = 3.0;
 /// Rows drawn beyond the visible ones on each side, so scrolling never
 /// reveals blank space before the next redraw.
 const LIST_OVERSCAN: usize = 20;
+/// Suggestions shown at once; the window scrolls to keep the selection in it.
+pub const VISIBLE_SUGGESTIONS: usize = 5;
 /// Assumed list height until the first scroll report arrives.
 const DEFAULT_LIST_HEIGHT: f32 = 800.0;
 
@@ -217,6 +219,18 @@ impl Sorting {
                 y: Some(self.list_offset),
             },
         )
+    }
+
+    /// Indices of the suggestions to show: [`VISIBLE_SUGGESTIONS`] of them,
+    /// scrolled just enough to keep the selected one in view.
+    ///
+    /// ```ignore
+    /// // 12 suggestions, 7th selected → rows 2..7
+    /// ```
+    pub fn suggestion_window(&self) -> Range<usize> {
+        let total = self.suggestions.len();
+        let first = (self.selected + 1).saturating_sub(VISIBLE_SUGGESTIONS);
+        first..(first + VISIBLE_SUGGESTIONS).min(total)
     }
 
     /// Indices of the file-list rows to draw: the visible ones plus

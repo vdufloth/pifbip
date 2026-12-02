@@ -55,6 +55,11 @@ pub fn remove_cmd(path: &Path) -> String {
     format!("rm -f -- {}", quote(path))
 }
 
+/// `rmdir` refuses non-empty folders, which is exactly the safety wanted.
+pub fn rmdir_cmd(path: &Path) -> String {
+    format!("rmdir -- {}", quote(path))
+}
+
 pub fn size_cmd(path: &Path) -> String {
     format!("wc -c < {}", quote(path))
 }
@@ -145,6 +150,11 @@ mod tests {
             .map(PathBuf::from)
             .collect();
         assert_eq!(parsed, expected);
+    }
+
+    #[test]
+    fn rmdir_cmd_quotes_and_ends_options() {
+        assert_eq!(rmdir_cmd(Path::new("/d/my pics")), "rmdir -- '/d/my pics'");
     }
 
     #[test]

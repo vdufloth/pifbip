@@ -37,6 +37,8 @@ pub trait Store: Send + Sync {
     /// Move within this store.
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
     fn remove_file(&self, path: &Path) -> io::Result<()>;
+    /// Remove `path` only if it is an empty folder; fails otherwise.
+    fn remove_empty_dir(&self, path: &Path) -> io::Result<()>;
     fn file_size(&self, path: &Path) -> io::Result<u64>;
     /// A local path holding the file's bytes: the path itself for local
     /// stores, a cached download for remote ones.

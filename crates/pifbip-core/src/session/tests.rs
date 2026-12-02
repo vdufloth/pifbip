@@ -170,13 +170,16 @@ fn new_subfolder_appears_in_cached_listing() {
 /// path, so undoing a file moved into it failed.
 #[test]
 fn undo_after_rename_restores_from_renamed_folder() {
-    let (src, _dst, mut s) = local_session(&["a.txt"]);
+    let (src, dst, mut s) = local_session(&["a.txt"]);
     s.move_to("old");
     s.rename_subdir("old", "new").unwrap();
 
     assert_eq!(s.go_back(), Outcome::Undone);
     assert!(src.path().join("a.txt").exists());
-    assert_eq!(s.subdir_listing(), ["new"]);
+    // The session created the folder, so under its new name it is still
+    // recognised and removed once empty.
+    assert!(!dst.path().join("new").exists());
+    assert!(s.subdir_listing().is_empty());
 }
 
 #[test]
@@ -260,4 +263,47 @@ fn skip_keeps_the_move_when_restoring_fails() {
     assert_eq!(s.file_statuses()[0], FileStatus::Moved);
     let p = s.progress();
     assert_eq!((p.index, p.moved, p.skipped), (0, 1, 0));
+}
+
+#[test]
+fn undo_removes_a_folder_the_session_created() {
+    let (_src, dst, mut s) = local_session(&["a.txt"]);
+    assert!(matches!(s.move_to("new/deeper"), Outcome::Moved { .. }));
+    assert!(dst.path().join("new/deeper/a.txt").exists());
+
+    assert_eq!(s.go_back(), Outcome::Undone);
+
+    assert!(
+        !dst.path().join("new").exists(),
+        "both created levels removed"
+    );
+    assert!(s.subdir_listing().is_empty());
+}
+
+#[test]
+fn undo_keeps_created_folders_that_still_hold_files() {
+    let (_src, dst, mut s) = local_session(&["a.txt", "b.txt"]);
+    assert!(matches!(s.move_to("pics"), Outcome::Moved { .. }));
+    assert!(matches!(s.move_to("pics"), Outcome::Moved { .. }));
+
+    assert_eq!(s.go_back(), Outcome::Undone);
+    assert!(
+        dst.path().join("pics/a.txt").exists(),
+        "a.txt keeps the folder"
+    );
+
+    assert_eq!(s.go_back(), Outcome::Undone);
+    assert!(!dst.path().join("pics").exists());
+}
+
+#[test]
+fn undo_never_removes_folders_that_existed_before() {
+    let (_src, dst, mut s) = local_session(&["a.txt"]);
+    fs::create_dir(dst.path().join("existing")).unwrap();
+    s.refresh_subdirs().unwrap();
+    assert!(matches!(s.move_to("existing"), Outcome::Moved { .. }));
+
+    assert_eq!(s.go_back(), Outcome::Undone);
+
+    assert!(dst.path().join("existing").is_dir());
 }

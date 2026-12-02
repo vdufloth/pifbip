@@ -11,7 +11,9 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color {
 }
 
 pub const BG: Color = rgb(0x0B, 0x0B, 0x0C);
-pub const SURFACE: Color = rgb(0x14, 0x14, 0x16);
+/// Panel background, also as raw RGB for ffmpeg's video padding.
+pub const SURFACE_RGB: [u8; 3] = [0x14, 0x14, 0x16];
+pub const SURFACE: Color = rgb(SURFACE_RGB[0], SURFACE_RGB[1], SURFACE_RGB[2]);
 pub const RAISED: Color = rgb(0x1C, 0x1C, 0x1F);
 pub const BORDER: Color = rgb(0x2A, 0x2A, 0x2E);
 pub const TEXT: Color = rgb(0xC9, 0xC9, 0xC9);

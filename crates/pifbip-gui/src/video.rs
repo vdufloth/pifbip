@@ -15,9 +15,17 @@ use std::time::Duration;
 use iced::widget::image;
 use pifbip_core::{FrameSize, read_frame, spawn_ffmpeg};
 
-/// Decode pace, and how often the app polls for a new frame (~30 fps).
+use crate::theme;
+
+/// How often the app polls for a new frame (~30 fps). ffmpeg itself plays at
+/// the video's own rate (`-re`), and reading blocks until each frame is due.
 pub const FRAME_INTERVAL: Duration = Duration::from_millis(33);
-const SIZE: FrameSize = FrameSize { w: 800, h: 600 };
+/// 720p box; the padding matches the preview panel, so bars are invisible.
+const SIZE: FrameSize = FrameSize {
+    w: 1280,
+    h: 720,
+    background: theme::SURFACE_RGB,
+};
 
 type LatestFrame = Arc<Mutex<Option<image::Handle>>>;
 
@@ -62,7 +70,8 @@ fn decode_loop(path: &Path, latest: &LatestFrame, stop: &AtomicBool) {
     }
 }
 
-/// Publish frames until the video ends or `stop` is set.
+/// Publish frames as ffmpeg delivers them until the video ends or `stop` is
+/// set.
 fn play(child: &mut Child, latest: &LatestFrame, stop: &AtomicBool) {
     while !stop.load(Ordering::Relaxed) {
         let Some(rgba) = read_frame(child, SIZE) else {
@@ -72,6 +81,5 @@ fn play(child: &mut Child, latest: &LatestFrame, stop: &AtomicBool) {
         if let Ok(mut slot) = latest.lock() {
             *slot = Some(frame);
         }
-        thread::sleep(FRAME_INTERVAL);
     }
 }
