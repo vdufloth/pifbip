@@ -508,6 +508,7 @@ fn ctrl_n_onto_an_existing_folder_is_refused() {
         super::sorting::Status::Done(pifbip_core::Outcome::FolderExists("invoices".into()))
     );
     assert!(src.path().join("IMG_0043.png").exists());
+    assert_eq!(sorting.input, "invoices", "typed text kept to fix it");
 }
 
 /// Space on an empty prompt skips (typed or with the prompt unfocused);

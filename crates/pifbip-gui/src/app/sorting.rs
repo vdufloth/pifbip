@@ -223,8 +223,16 @@ impl Sorting {
         self.busy = false;
         match result {
             Ok((outcome, snapshot)) => {
+                // A refused or failed move stays on the same file: keep the
+                // typed text so it can be fixed instead of retyped.
+                let stayed = matches!(outcome, Outcome::FolderExists(_) | Outcome::MoveError(_));
                 self.status = Status::Done(outcome);
                 self.snapshot = snapshot;
+                if stayed {
+                    let typed = std::mem::take(&mut self.input);
+                    self.set_input(typed);
+                    return focus_end(PROMPT_ID);
+                }
                 self.after_change()
             }
             Err(reason) => {
