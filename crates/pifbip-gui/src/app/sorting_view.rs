@@ -265,9 +265,6 @@ fn suggestions<'a>(sorting: &'a Sorting, t: &'static Texts) -> Element<'a, Messa
     if hidden > 0 {
         list = list.push(body((t.more_matches)(hidden), theme::MUTED));
     }
-    if sorting.suggestions.is_empty() && !sorting.input.trim().is_empty() {
-        list = list.push(body(t.new_folder, theme::MUTED));
-    }
     // Room for every visible row plus the "more" line, whatever is shown.
     let height = (VISIBLE_SUGGESTIONS + 1) as f32 * PROMPT_ROW_HEIGHT;
     container(list).height(Length::Fixed(height)).into()
@@ -305,6 +302,9 @@ fn status_text<'a>(status: &'a Status, t: &'static Texts) -> Element<'a, Message
         }
         Status::Done(outcome) => body(outcome_text(outcome, t), theme::TEXT),
         Status::NothingToRename => body(t.nothing_to_rename, theme::PRIMARY),
+        Status::NoMatchingFolder => body(t.no_matching_folder, theme::PRIMARY),
+        Status::NewFolderUnnamed => body(t.new_folder_unnamed, theme::PRIMARY),
+        Status::FolderExists(name) => body((t.folder_exists)(name), theme::PRIMARY),
         Status::Renamed { from, to } => body((t.renamed)(from, to), theme::TEXT),
     }
 }
@@ -328,9 +328,10 @@ fn hints<'a>(t: &'static Texts) -> Element<'a, Message> {
     key_hints(
         &[
             ("ENTER", t.hint_move),
+            ("CTRL+N", t.hint_new_folder),
             ("TAB", t.hint_complete),
             ("↑↓", t.hint_select),
-            ("CTRL+S|→", t.hint_skip),
+            ("CTRL+SPACE|→", t.hint_skip),
             ("CTRL+Z|←", t.hint_back),
             ("CTRL+R", t.hint_rename),
             ("ESC", t.hint_return_to_setup),

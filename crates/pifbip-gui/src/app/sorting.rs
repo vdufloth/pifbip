@@ -39,6 +39,12 @@ pub enum Status {
     Idle,
     Working,
     Done(Outcome),
+    /// Enter with no existing folder listed for the typed text.
+    NoMatchingFolder,
+    /// Ctrl+N with nothing typed.
+    NewFolderUnnamed,
+    /// Ctrl+N with the name of a folder that already exists.
+    FolderExists(String),
     /// Ctrl+R with no existing folder selected.
     NothingToRename,
     Renamed {
@@ -132,7 +138,8 @@ impl Sorting {
             KeyPress::Tab => return self.pick(self.selected),
             KeyPress::Left if self.input.is_empty() => return self.request(SessionOp::Back),
             KeyPress::Right if self.input.is_empty() => return self.request(SessionOp::Skip),
-            KeyPress::CtrlS => return self.request(SessionOp::Skip),
+            KeyPress::CtrlSpace => return self.request(SessionOp::Skip),
+            KeyPress::CtrlN => return self.create_typed_folder(),
             KeyPress::CtrlZ => return self.request(SessionOp::Back),
             KeyPress::CtrlR => return self.open_rename(),
             KeyPress::Letter(c) => return self.type_into_prompt(c),
@@ -169,12 +176,29 @@ impl Sorting {
         focus_end(PROMPT_ID)
     }
 
+    /// Enter: move to the selected existing folder. On a new file the
+    /// previous folder is listed first, so Enter alone repeats the last move.
     fn submit(&mut self) -> Task<Message> {
-        let subfolder = self.input.trim().to_string();
-        if subfolder.is_empty() {
-            return self.request(SessionOp::Skip);
+        let Some(folder) = self.suggestions.get(self.selected).cloned() else {
+            self.status = Status::NoMatchingFolder;
+            return Task::none();
+        };
+        self.request(SessionOp::MoveTo(folder))
+    }
+
+    /// Ctrl+N: create the typed folder and move there. Refused when nothing
+    /// is typed or the folder already exists (Enter moves into that one).
+    fn create_typed_folder(&mut self) -> Task<Message> {
+        let typed = self.input.trim().to_string();
+        if typed.is_empty() {
+            self.status = Status::NewFolderUnnamed;
+            return Task::none();
         }
-        self.request(SessionOp::MoveTo(subfolder))
+        if self.snapshot.listing.contains(&typed) {
+            self.status = Status::FolderExists(typed);
+            return Task::none();
+        }
+        self.request(SessionOp::MoveTo(typed))
     }
 
     fn request(&mut self, op: SessionOp) -> Task<Message> {

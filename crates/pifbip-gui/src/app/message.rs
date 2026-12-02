@@ -35,7 +35,7 @@ pub enum SetupMsg {
 #[derive(Debug, Clone)]
 pub enum SortMsg {
     InputChanged(String),
-    /// Enter: move to the typed folder (empty input = skip).
+    /// Enter: move to the selected folder (or the offered new one).
     Submit,
     Back,
     Pick(usize),
@@ -65,7 +65,8 @@ pub enum KeyPress {
     Right,
     Escape,
     Enter,
-    CtrlS,
+    CtrlSpace,
+    CtrlN,
     CtrlZ,
     CtrlR,
     /// A printable character no widget consumed, as typed (case kept):
@@ -106,7 +107,8 @@ pub fn key_listener(event: iced::Event, status: Status, _window: window::Id) -> 
         return None;
     };
     let press = match (key.as_ref(), modifiers.command()) {
-        (Key::Character("s"), true) => KeyPress::CtrlS,
+        (Key::Named(Named::Space), true) => KeyPress::CtrlSpace,
+        (Key::Character("n"), true) => KeyPress::CtrlN,
         (Key::Character("z"), true) => KeyPress::CtrlZ,
         (Key::Character("r"), true) => KeyPress::CtrlR,
         (Key::Named(named), _) => named_key(named)?,

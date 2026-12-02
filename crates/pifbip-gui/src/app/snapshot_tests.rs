@@ -236,8 +236,8 @@ fn done_screen() {
     );
 }
 
-/// End to end through the real widgets: focus the prompt, type a folder,
-/// press Enter, and the file lands there.
+/// End to end through the real widgets: focus the prompt, type part of a
+/// folder name, press Enter, and the file lands in the selected match.
 #[test]
 fn typing_a_folder_and_pressing_enter_moves_the_file() {
     let (src, dst, mut sorting) = sorting_fixture();
@@ -250,7 +250,7 @@ fn typing_a_folder_and_pressing_enter_moves_the_file() {
             sorting_view::view(&sorting, Lang::En.texts()),
         );
         ui.click(PROMPT_ID).expect("prompt is on screen");
-        ui.typewrite("screenshots");
+        ui.typewrite("2025");
         ui.tap_key(Key::Named(Named::Enter));
         ui.into_messages().collect()
     };
@@ -264,13 +264,44 @@ fn typing_a_folder_and_pressing_enter_moves_the_file() {
         }
     }
     assert!(submitted, "Enter in the prompt must submit");
-    assert_eq!(sorting.input, "screenshots");
+    let selected = sorting.suggestions[sorting.selected].clone();
+    assert_eq!(selected, "vacation-2025");
 
-    let result = worker::apply_op(&sorting.session, SessionOp::MoveTo(sorting.input.clone()));
+    let result = worker::apply_op(&sorting.session, SessionOp::MoveTo(selected));
     let _ = sorting.update(SortMsg::OpDone(result));
-    assert!(dst.path().join("screenshots/IMG_0043.png").exists());
+    assert!(dst.path().join("vacation-2025/IMG_0043.png").exists());
     assert!(!src.path().join("IMG_0043.png").exists());
     assert_eq!(sorting.snapshot.progress.moved, 2);
+    assert_eq!(
+        sorting.suggestions[0], "vacation-2025",
+        "the next file preselects the previous folder"
+    );
+}
+
+/// Enter only moves to an existing folder; Ctrl+N creates the typed one and
+/// refuses an empty name or one that already exists.
+#[test]
+fn enter_needs_a_match_and_ctrl_n_creates() {
+    let (_src, _dst, mut sorting) = sorting_fixture();
+    let status = |s: &Sorting| s.status.clone();
+    use super::sorting::Status;
+
+    let _ = sorting.update(SortMsg::InputChanged("zzz".into()));
+    let _ = sorting.update(SortMsg::Submit);
+    assert_eq!(status(&sorting), Status::NoMatchingFolder);
+
+    let _ = sorting.update(SortMsg::InputChanged("  ".into()));
+    let _ = sorting.on_key(KeyPress::CtrlN);
+    assert_eq!(status(&sorting), Status::NewFolderUnnamed);
+
+    let _ = sorting.update(SortMsg::InputChanged("invoices".into()));
+    let _ = sorting.on_key(KeyPress::CtrlN);
+    assert_eq!(status(&sorting), Status::FolderExists("invoices".into()));
+    assert!(!sorting.busy);
+
+    let _ = sorting.update(SortMsg::InputChanged("brand-new".into()));
+    let _ = sorting.on_key(KeyPress::CtrlN);
+    assert!(sorting.busy, "a new name starts the move");
 }
 
 /// A download that fails after the user already moved on must not replace
