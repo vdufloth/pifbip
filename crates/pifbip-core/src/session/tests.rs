@@ -231,6 +231,7 @@ fn failed_transfer_stays_on_the_file_and_keeps_it_pending() {
     let broken_remote = Location {
         store: Arc::new(FakeRemoteStore {
             truncate_uploads_by: 1,
+            fail_nested_mkdir: false,
         }),
         root: dst.path().into(),
     };
@@ -306,4 +307,25 @@ fn undo_never_removes_folders_that_existed_before() {
     assert_eq!(s.go_back(), Outcome::Undone);
 
     assert!(dst.path().join("existing").is_dir());
+}
+
+#[test]
+fn failed_nested_create_removes_the_levels_it_made() {
+    let src = tempdir().unwrap();
+    let dst = tempdir().unwrap();
+    let files = make_files(src.path(), &["a.txt"]);
+    let remote = Location {
+        store: Arc::new(FakeRemoteStore {
+            fail_nested_mkdir: true,
+            ..FakeRemoteStore::healthy()
+        }),
+        root: dst.path().into(),
+    };
+    let mut s =
+        SortSession::from_file_list(files, Location::local(src.path().into()), remote).unwrap();
+
+    assert!(matches!(s.move_to("photos/bad"), Outcome::MoveError(_)));
+
+    assert!(!dst.path().join("photos").exists(), "partial level removed");
+    assert!(src.path().join("a.txt").exists());
 }

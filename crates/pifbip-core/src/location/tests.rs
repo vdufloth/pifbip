@@ -41,6 +41,7 @@ fn transfer_keeps_original_when_copy_is_short() {
     fs::write(&from, b"payload").unwrap();
     let broken = FakeRemoteStore {
         truncate_uploads_by: 2,
+        fail_nested_mkdir: false,
     };
 
     let err = transfer(&LocalStore, &from, &broken, &dst.path().join("a.txt")).unwrap_err();

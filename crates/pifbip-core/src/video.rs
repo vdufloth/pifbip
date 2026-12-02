@@ -3,6 +3,7 @@
 //! Frames are raw rgba bytes (`w * h * 4`), the layout image widgets take
 //! directly, so no per-pixel conversion happens on a UI thread.
 
+use std::ffi::OsString;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Stdio};
@@ -43,19 +44,23 @@ pub fn spawn_ffmpeg(path: &Path, size: FrameSize) -> Option<Child> {
 /// ```ignore
 /// let args = ffmpeg_args(Path::new("a.mp4"), FrameSize { w: 1280, h: 720, background: [0, 0, 0] });
 /// ```
-fn ffmpeg_args(path: &Path, size: FrameSize) -> Vec<String> {
+fn ffmpeg_args(path: &Path, size: FrameSize) -> Vec<OsString> {
     let [r, g, b] = size.background;
     let (w, h) = (size.w, size.h);
+    // Pad in rgba, not the source's YUV, so the bars get the exact colour.
     let filter = format!(
-        "scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,\
+        "scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,format=rgba,\
          pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x{r:02X}{g:02X}{b:02X}"
     );
-    let path = path.to_string_lossy().into_owned();
-    ["-re", "-i", &path, "-an", "-vf", &filter]
-        .into_iter()
-        .chain(["-f", "rawvideo", "-pix_fmt", "rgba", "-v", "quiet", "-"])
-        .map(String::from)
-        .collect()
+    // The path stays an OsStr: a lossy UTF-8 copy would name a missing file.
+    let mut args: Vec<OsString> = vec!["-re".into(), "-i".into(), path.into()];
+    args.extend(
+        [
+            "-an", "-vf", &filter, "-f", "rawvideo", "-pix_fmt", "rgba", "-v", "quiet", "-",
+        ]
+        .map(OsString::from),
+    );
+    args
 }
 
 /// Read exactly one rgba frame (`size.frame_bytes()` bytes) from the ffmpeg
@@ -94,7 +99,7 @@ mod tests {
         let filter = &args[args.iter().position(|a| a == "-vf").unwrap() + 1];
         assert_eq!(
             filter,
-            "scale=1280:720:force_original_aspect_ratio=decrease:flags=lanczos,\
+            "scale=1280:720:force_original_aspect_ratio=decrease:flags=lanczos,format=rgba,\
              pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=0x141416"
         );
         assert_eq!(&args[..3], ["-re", "-i", "clip.mp4"]);

@@ -258,10 +258,38 @@ impl SortSession {
     /// Create `target_dir` (and missing parents), remembering which levels
     /// did not exist before so undo can remove exactly those.
     fn create_target_dir(&mut self, target_dir: &Path) -> io::Result<()> {
+        if self.is_known_dir(target_dir) {
+            // Still created, in case it was removed outside pifbip; it just
+            // isn't probed level by level.
+            return self.destination.store.create_dir_all(target_dir);
+        }
         let missing = self.missing_levels(target_dir)?;
-        self.destination.store.create_dir_all(target_dir)?;
+        if let Err(e) = self.destination.store.create_dir_all(target_dir) {
+            self.undo_partial_create(&missing);
+            return Err(e);
+        }
         self.created_dirs.extend(missing);
         Ok(())
+    }
+
+    /// A folder already known to exist, so no store round trip is needed
+    /// (each `exists` is an ssh call on remote destinations).
+    fn is_known_dir(&self, dir: &Path) -> bool {
+        let top_level = dir.parent() == Some(self.destination.root.as_path())
+            && self.subdirs.iter().any(|d| *d == file_name(dir));
+        top_level || self.created_dirs.iter().any(|d| d == dir)
+    }
+
+    /// After a failed `create_dir_all`, remove the levels it did manage to
+    /// create (deepest first). Any that can't be removed stay recorded so
+    /// undo can still prune them.
+    fn undo_partial_create(&mut self, missing: &[PathBuf]) {
+        let store = &self.destination.store;
+        for level in missing {
+            if store.exists(level).unwrap_or(false) && store.remove_empty_dir(level).is_err() {
+                self.created_dirs.push(level.clone());
+            }
+        }
     }
 
     /// `dir` and its parents below the destination root that don't exist yet.
