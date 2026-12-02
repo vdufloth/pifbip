@@ -1,3 +1,27 @@
 [tools]
 rust = "stable"
 python = "3.12"
+
+[tasks.build]
+description = "Build release binaries (target/release/pifbip-cli and pifbip-gui)"
+run = "cargo build --release --workspace"
+
+[tasks.run]
+description = "Run the terminal sorter — usage: mise run run <source> <destination> [options]"
+run = "cargo run --release -p pifbip-cli --"
+
+[tasks.gui]
+description = "Run the desktop GUI — optional: mise run gui [source] [destination] [-d N]; either may be host:/path"
+run = "cargo run --release -p pifbip-gui --"
+
+[tasks.test]
+description = "Format check, clippy and all tests (same as CI)"
+run = [
+  "cargo fmt --all --check",
+  "cargo clippy --workspace --all-targets -- -D warnings",
+  "cargo test --workspace --locked",
+]
+
+[tasks.snapshots]
+description = "Render every GUI screen headlessly to target/gui-snapshots/*.png"
+run = "cargo test -p pifbip-gui snapshot_tests"

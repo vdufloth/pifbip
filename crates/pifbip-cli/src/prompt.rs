@@ -1,5 +1,4 @@
 use std::io::{self, Write};
-use std::path::Path;
 
 use crossterm::{
     cursor,
@@ -8,8 +7,7 @@ use crossterm::{
     style::{Attribute, SetAttribute},
     terminal::{self, Clear, ClearType},
 };
-use fuzzy_matcher::skim::SkimMatcherV2;
-use fuzzy_matcher::FuzzyMatcher;
+use pifbip_core::suggest::rank_subdirs;
 
 const PROMPT_LABEL: &str = "Move to folder (empty=skip): ";
 const RENAME_LABEL: &str = "Rename to: ";
@@ -30,9 +28,12 @@ fn max_visible() -> usize {
     available.max(5) // at least 5 items
 }
 
-pub fn ask_destination(existing_dirs: &[String], destination: &Path) -> PromptResult {
+/// Renames a destination subfolder (`old`, `new`); injected so the session
+/// can keep its undo history pointing at the renamed folder.
+pub type RenameFolder<'a> = dyn FnMut(&str, &str) -> io::Result<()> + 'a;
+
+pub fn ask_destination(existing_dirs: &[String], rename: &mut RenameFolder<'_>) -> PromptResult {
     let mut stdout = io::stdout();
-    let matcher = SkimMatcherV2::default();
     let max_vis = max_visible();
 
     // Mutable copy of dirs so renames take effect immediately
@@ -48,7 +49,7 @@ pub fn ask_destination(existing_dirs: &[String], destination: &Path) -> PromptRe
     let mut selected: usize = 0;
     let mut prev_drawn_lines: usize = 0;
 
-    let matches = compute_matches(&matcher, &input, &dirs);
+    let matches = rank_subdirs(&dirs, &input);
     prev_drawn_lines = draw_relative(
         &mut stdout,
         input_col,
@@ -92,12 +93,12 @@ pub fn ask_destination(existing_dirs: &[String], destination: &Path) -> PromptRe
             Event::Key(KeyEvent {
                 code: KeyCode::Tab, ..
             }) => {
-                let matches = compute_matches(&matcher, &input, &dirs);
+                let matches = rank_subdirs(&dirs, &input);
                 if !matches.is_empty() && selected < matches.len() {
-                    input = matches[selected].0.clone();
+                    input = matches[selected].clone();
                 }
                 selected = 0;
-                let matches = compute_matches(&matcher, &input, &dirs);
+                let matches = rank_subdirs(&dirs, &input);
                 prev_drawn_lines = draw_relative(
                     &mut stdout,
                     input_col,
@@ -115,7 +116,7 @@ pub fn ask_destination(existing_dirs: &[String], destination: &Path) -> PromptRe
             }) => {
                 input.pop();
                 selected = 0;
-                let matches = compute_matches(&matcher, &input, &dirs);
+                let matches = rank_subdirs(&dirs, &input);
                 prev_drawn_lines = draw_relative(
                     &mut stdout,
                     input_col,
@@ -131,7 +132,7 @@ pub fn ask_destination(existing_dirs: &[String], destination: &Path) -> PromptRe
                 code: KeyCode::Up, ..
             }) => {
                 selected = selected.saturating_sub(1);
-                let matches = compute_matches(&matcher, &input, &dirs);
+                let matches = rank_subdirs(&dirs, &input);
                 prev_drawn_lines = draw_relative(
                     &mut stdout,
                     input_col,
@@ -147,7 +148,7 @@ pub fn ask_destination(existing_dirs: &[String], destination: &Path) -> PromptRe
                 code: KeyCode::Down,
                 ..
             }) => {
-                let matches = compute_matches(&matcher, &input, &dirs);
+                let matches = rank_subdirs(&dirs, &input);
                 if !matches.is_empty() && selected < matches.len() - 1 {
                     selected += 1;
                 }
@@ -188,15 +189,13 @@ pub fn ask_destination(existing_dirs: &[String], destination: &Path) -> PromptRe
                 modifiers: KeyModifiers::CONTROL,
                 ..
             }) => {
-                let matches = compute_matches(&matcher, &input, &dirs);
+                let matches = rank_subdirs(&dirs, &input);
                 if !matches.is_empty() && selected < matches.len() {
-                    let old_name = matches[selected].0.clone();
+                    let old_name = matches[selected].clone();
                     if let Some(new_name) = rename_inline(&mut stdout, &old_name, prev_drawn_lines)
                     {
                         if !new_name.is_empty() && new_name != old_name {
-                            if let Ok(()) =
-                                crate::files::rename_subdir(destination, &old_name, &new_name)
-                            {
+                            if let Ok(()) = rename(&old_name, &new_name) {
                                 // Update local dirs list
                                 if let Some(pos) = dirs.iter().position(|d| d == &old_name) {
                                     dirs[pos] = new_name;
@@ -209,7 +208,7 @@ pub fn ask_destination(existing_dirs: &[String], destination: &Path) -> PromptRe
                     let _ = queue!(stdout, Clear(ClearType::CurrentLine));
                     let _ = write!(stdout, "{}", PROMPT_LABEL);
                     selected = 0;
-                    let matches = compute_matches(&matcher, &input, &dirs);
+                    let matches = rank_subdirs(&dirs, &input);
                     prev_drawn_lines = draw_relative(
                         &mut stdout,
                         input_col,
@@ -229,7 +228,7 @@ pub fn ask_destination(existing_dirs: &[String], destination: &Path) -> PromptRe
             }) if !modifiers.contains(KeyModifiers::CONTROL) => {
                 input.push(c);
                 selected = 0;
-                let matches = compute_matches(&matcher, &input, &dirs);
+                let matches = rank_subdirs(&dirs, &input);
                 prev_drawn_lines = draw_relative(
                     &mut stdout,
                     input_col,
@@ -348,24 +347,6 @@ fn rename_inline(
     }
 }
 
-fn compute_matches(matcher: &SkimMatcherV2, input: &str, dirs: &[String]) -> Vec<(String, i64)> {
-    if input.is_empty() {
-        return dirs.iter().map(|d| (d.clone(), 0)).collect();
-    }
-
-    let mut scored: Vec<(String, i64)> = dirs
-        .iter()
-        .filter_map(|d| {
-            matcher
-                .fuzzy_match(d, input)
-                .map(|score| (d.clone(), score))
-        })
-        .collect();
-
-    scored.sort_by_key(|b| std::cmp::Reverse(b.1));
-    scored
-}
-
 fn visible_window(matches_len: usize, selected: usize, max_vis: usize) -> (usize, usize) {
     if matches_len <= max_vis {
         return (0, matches_len);
@@ -385,7 +366,7 @@ fn draw_relative(
     stdout: &mut io::Stdout,
     input_col: u16,
     input: &str,
-    matches: &[(String, i64)],
+    matches: &[String],
     selected: usize,
     prev_lines: usize,
     max_vis: usize,
@@ -419,7 +400,7 @@ fn draw_relative(
             let vis_idx = lines_written - if has_above { 1 } else { 0 };
             if vis_idx < visible.len() {
                 let abs_idx = win_start + vis_idx;
-                let (name, _) = &visible[vis_idx];
+                let name = &visible[vis_idx];
                 if abs_idx == selected {
                     let _ = queue!(stdout, SetAttribute(Attribute::Reverse));
                     let _ = write!(stdout, "  {} ", name);
@@ -451,20 +432,6 @@ fn draw_relative(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn compute_matches_returns_all_dirs_in_original_order_for_empty_input() {
-        let matcher = SkimMatcherV2::default();
-        let dirs = vec![
-            "sports".to_string(),
-            "fruits".to_string(),
-            "instruments".to_string(),
-        ];
-
-        let matches = compute_matches(&matcher, "", &dirs);
-        let names: Vec<String> = matches.into_iter().map(|(name, _)| name).collect();
-        assert_eq!(names, dirs);
-    }
 
     #[test]
     fn visible_window_shows_full_list_when_it_fits() {

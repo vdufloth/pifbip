@@ -1,0 +1,146 @@
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use pifbip_core::{
+    FileKind, detect_kind, format_size, mime_label, read_text_head, render_pdf_page,
+};
+
+const HEAD_LINES: usize = 10;
+const TAIL_LINES: usize = 10;
+const MAX_DISPLAY_LINES: usize = HEAD_LINES + TAIL_LINES + 5;
+
+pub enum ImageMode {
+    Chafa,
+    Viuer,
+}
+
+pub fn has_chafa() -> bool {
+    Command::new("chafa")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+pub fn show_preview(filepath: &Path, image_mode: &ImageMode) {
+    match detect_kind(filepath) {
+        FileKind::Image => preview_image(filepath, image_mode),
+        FileKind::Pdf => preview_pdf(filepath, image_mode),
+        FileKind::Text => preview_text(filepath),
+        // Terminal mode cannot play video; the GUI (pifbip-gui) does.
+        FileKind::Video | FileKind::Other => preview_other(filepath),
+    }
+}
+
+fn preview_image(filepath: &Path, image_mode: &ImageMode) {
+    let (term_width, term_height) = crossterm::terminal::size().unwrap_or((80, 24));
+
+    let reserved = 17u16;
+    let img_height = if term_height > reserved {
+        term_height - reserved
+    } else {
+        8
+    };
+
+    match image_mode {
+        ImageMode::Chafa => {
+            if !preview_image_chafa(filepath, term_width, img_height) {
+                preview_other(filepath);
+            }
+        }
+        ImageMode::Viuer => {
+            let conf = viuer::Config {
+                width: None,
+                height: Some(img_height as u32),
+                absolute_offset: false,
+                ..Default::default()
+            };
+            if viuer::print_from_file(filepath, &conf).is_err() {
+                preview_other(filepath);
+            }
+        }
+    }
+}
+
+fn preview_pdf(filepath: &Path, image_mode: &ImageMode) {
+    if let Some(png_path) = render_pdf_page(filepath) {
+        preview_image(&png_path, image_mode);
+        let _ = fs::remove_file(&png_path);
+    } else {
+        preview_other(filepath);
+    }
+}
+
+fn preview_image_chafa(filepath: &Path, width: u16, height: u16) -> bool {
+    match Command::new("chafa")
+        .arg("--size")
+        .arg(format!("{}x{}", width, height))
+        .arg("--animate=off")
+        .arg(filepath)
+        .output()
+    {
+        Ok(output) if output.status.success() => {
+            let text = String::from_utf8_lossy(&output.stdout);
+            print!("{}", text);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn preview_text(filepath: &Path) {
+    let cols = crossterm::terminal::size()
+        .map(|(w, _)| w as usize)
+        .unwrap_or(80);
+
+    let head = match read_text_head(filepath) {
+        Ok(head) => head,
+        Err(e) => {
+            println!("  (cannot read file: {})", e);
+            return;
+        }
+    };
+    let lines: Vec<&str> = head.lines().collect();
+    let total = lines.len();
+
+    println!(
+        "  --- {} line{} ---",
+        total,
+        if total == 1 { "" } else { "s" }
+    );
+
+    if total <= MAX_DISPLAY_LINES {
+        for line in &lines {
+            print_truncated(line, cols);
+        }
+    } else {
+        for line in &lines[..HEAD_LINES] {
+            print_truncated(line, cols);
+        }
+        println!(
+            "  ... ({} lines omitted) ...",
+            total - HEAD_LINES - TAIL_LINES
+        );
+        for line in &lines[total - TAIL_LINES..] {
+            print_truncated(line, cols);
+        }
+    }
+
+    println!("  --- end ---");
+}
+
+fn preview_other(filepath: &Path) {
+    let size = filepath.metadata().map(|m| m.len()).unwrap_or(0);
+    println!(
+        "  Type: {} | Size: {}",
+        mime_label(filepath),
+        format_size(size)
+    );
+}
+
+fn print_truncated(line: &str, cols: usize) {
+    let max = if cols > 4 { cols - 4 } else { cols };
+    let truncated: String = line.chars().take(max).collect();
+    println!("  {}", truncated);
+}

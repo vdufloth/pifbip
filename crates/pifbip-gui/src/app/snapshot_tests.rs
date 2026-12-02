@@ -1,0 +1,300 @@
+//! Headless GUI tests (iced_test). They render each screen to
+//! `target/gui-snapshots/*.png` for visual review against the design
+//! scratches, and drive the sorting screen with simulated keyboard input.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use iced::keyboard::{Key, key::Named};
+use iced::{Element, Size};
+use iced_test::Simulator;
+use tempfile::{TempDir, tempdir};
+
+use pifbip_core::location::Location;
+use pifbip_core::{FileStatus, SortSession};
+
+use super::message::{Endpoint, KeyPress, Message, Mode, SetupMsg, SortMsg};
+use super::setup::{Probe, SetupForm};
+use super::sorting::{PROMPT_ID, PreviewSlot, Sorting};
+use super::{App, Flags, done_view, setup_view, sorting_view};
+use crate::preview;
+use crate::recent::Recent;
+use crate::theme;
+use crate::worker::{self, SessionOp, SessionRef, Snapshot};
+
+const WINDOW: Size = Size::new(1180.0, 760.0);
+
+fn snapshot_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/gui-snapshots")
+}
+
+/// Render `element` and write it as `<name>-<renderer>.png`, replacing any
+/// old file (iced_test only writes when the file is missing).
+fn render(name: &str, element: Element<'_, Message>) {
+    let mut simulator = Simulator::with_size(theme::settings(), WINDOW, element);
+    // iced 0.14 decodes images concurrently: the first frame queues the
+    // decode, a later frame draws the result.
+    let _ = simulator.snapshot(&theme::theme());
+    std::thread::sleep(IMAGE_DECODE_WAIT);
+    let snapshot = simulator
+        .snapshot(&theme::theme())
+        .expect("render snapshot");
+    remove_old_snapshots(name);
+    assert!(
+        snapshot
+            .matches_image(snapshot_dir().join(name))
+            .expect("write snapshot")
+    );
+}
+
+const IMAGE_DECODE_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
+
+fn remove_old_snapshots(name: &str) {
+    let Ok(entries) = fs::read_dir(snapshot_dir()) else {
+        return;
+    };
+    let prefix = format!("{name}-");
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// An 8-bit "landscape" PNG so the preview pane shows a real image.
+fn write_pixel_art(path: &Path) {
+    const W: u32 = 32;
+    const H: u32 = 20;
+    let mut rgba = Vec::with_capacity((W * H * 4) as usize);
+    for y in 0..H {
+        for x in 0..W {
+            let sun = (x as i32 - 23).pow(2) + (y as i32 - 6).pow(2) < 12;
+            let hill = y > 12 + ((x as f32 / 4.0).sin() * 2.0) as u32;
+            let color = match (sun, hill) {
+                (true, _) => [0xFF, 0x3C, 0x00, 0xFF],
+                (_, true) => [0x2A, 0x2A, 0x2E, 0xFF],
+                _ => [0x14, 0x14, 0x16 + (y as u8) * 3, 0xFF],
+            };
+            rgba.extend_from_slice(&color);
+        }
+    }
+    let file = fs::File::create(path).unwrap();
+    let mut encoder = png::Encoder::new(file, W, H);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&rgba)
+        .unwrap();
+}
+
+/// Origin with photos/notes and a destination with a few folders, two files
+/// already sorted, the current file's preview loaded and "vac" typed.
+fn sorting_fixture() -> (TempDir, TempDir, Sorting) {
+    let src = tempdir().unwrap();
+    let dst = tempdir().unwrap();
+    for name in [
+        "IMG_0041.jpg",
+        "IMG_0042.jpg",
+        "IMG_0044.jpg",
+        "clip_01.mp4",
+    ] {
+        fs::write(src.path().join(name), b"x").unwrap();
+    }
+    write_pixel_art(&src.path().join("IMG_0043.png"));
+    fs::write(src.path().join("invoice.pdf"), b"%PDF").unwrap();
+    for folder in ["vacation-2026", "vacation-2025", "vac-misc", "invoices"] {
+        fs::create_dir(dst.path().join(folder)).unwrap();
+    }
+    let session = SortSession::open(
+        Location::local(src.path().into()),
+        Location::local(dst.path().into()),
+        0,
+    )
+    .unwrap();
+    let session = SessionRef::new(session);
+    worker::apply_op(&session, SessionOp::MoveTo("vacation-2026".into())).unwrap();
+    worker::apply_op(&session, SessionOp::Skip).unwrap();
+    let snapshot = Snapshot::of(&session.lock().unwrap());
+    let (mut sorting, _) = Sorting::start(session, snapshot);
+    let current = src.path().join("IMG_0043.png");
+    let _ = sorting.update(SortMsg::PreviewLoaded(2, Ok(preview::prepare(&current))));
+    let _ = sorting.update(SortMsg::InputChanged("vac".into()));
+    (src, dst, sorting)
+}
+
+#[test]
+fn setup_screen() {
+    let mut form = SetupForm::from_recent(Recent {
+        origin: "~/Downloads".into(),
+        destination: "nas:/srv/photos/sorted".into(),
+        depth: 0,
+    });
+    let _ = form.update(SetupMsg::Tested(
+        Endpoint::Origin,
+        Ok("214 files · 3 folders".into()),
+    ));
+    let _ = form.update(SetupMsg::Tested(
+        Endpoint::Destination,
+        Ok("0 files · 37 folders".into()),
+    ));
+    assert_eq!(form.destination.mode, Mode::Ssh);
+    assert_eq!(
+        form.origin.probe,
+        Probe::Ready("214 files · 3 folders".into())
+    );
+    render("1-setup", setup_view::view(&form));
+}
+
+#[test]
+fn error_overlay() {
+    let (mut app, _) = App::new(Flags {
+        origin: Some("~/Downloads".into()),
+        destination: Some("nas:/srv/photos".into()),
+        ..Flags::default()
+    });
+    let _ = app.update(Message::Opened(Err(
+        "destination: ssh nas: cannot connect (exit status: 255): Permission denied (publickey)."
+            .into(),
+    )));
+    render("2-error-overlay", app.view());
+}
+
+#[test]
+fn sorting_screen() {
+    let (_src, _dst, sorting) = sorting_fixture();
+    assert_eq!(
+        sorting.suggestions[0], "vacation-2026",
+        "recent folder ranks first"
+    );
+    assert_eq!(
+        sorting.snapshot.statuses[..2],
+        [FileStatus::Moved, FileStatus::Skipped]
+    );
+    render("3-sorting", sorting_view::view(&sorting));
+}
+
+#[test]
+fn done_screen() {
+    let (_src, _dst, mut sorting) = sorting_fixture();
+    for _ in 0..4 {
+        let result = worker::apply_op(&sorting.session, SessionOp::Skip);
+        let _ = sorting.update(SortMsg::OpDone(result));
+    }
+    assert!(sorting.snapshot.is_done());
+    render("4-done", done_view::view(&sorting.snapshot));
+}
+
+/// End to end through the real widgets: focus the prompt, type a folder,
+/// press Enter, and the file lands there.
+#[test]
+fn typing_a_folder_and_pressing_enter_moves_the_file() {
+    let (src, dst, mut sorting) = sorting_fixture();
+    let _ = sorting.update(SortMsg::InputChanged(String::new()));
+
+    let messages: Vec<Message> = {
+        let mut ui = Simulator::with_size(theme::settings(), WINDOW, sorting_view::view(&sorting));
+        ui.click(PROMPT_ID).expect("prompt is on screen");
+        ui.typewrite("screenshots");
+        ui.tap_key(Key::Named(Named::Enter));
+        ui.into_messages().collect()
+    };
+
+    let mut submitted = false;
+    for message in messages {
+        match message {
+            Message::Sort(SortMsg::Submit) => submitted = true,
+            Message::Sort(msg) => drop(sorting.update(msg)),
+            _ => {}
+        }
+    }
+    assert!(submitted, "Enter in the prompt must submit");
+    assert_eq!(sorting.input, "screenshots");
+
+    let result = worker::apply_op(&sorting.session, SessionOp::MoveTo(sorting.input.clone()));
+    let _ = sorting.update(SortMsg::OpDone(result));
+    assert!(dst.path().join("screenshots/IMG_0043.png").exists());
+    assert!(!src.path().join("IMG_0043.png").exists());
+    assert_eq!(sorting.snapshot.progress.moved, 2);
+}
+
+/// A download that fails after the user already moved on must not replace
+/// the new file's preview; a failure for the current file is shown.
+#[test]
+fn stale_preview_error_is_ignored() {
+    let (_src, _dst, mut sorting) = sorting_fixture();
+    let current = sorting.snapshot.progress.index;
+    let failure =
+        |index: usize| SortMsg::PreviewLoaded(index, Err("ssh: connection reset".to_string()));
+
+    let _ = sorting.update(failure(current - 1));
+    assert!(matches!(sorting.preview, PreviewSlot::Ready { .. }));
+
+    let _ = sorting.update(failure(current));
+    assert!(matches!(sorting.preview, PreviewSlot::Failed(_)));
+}
+
+/// Only rows near the viewport are drawn, and the window follows scrolling.
+#[test]
+fn file_list_draws_only_rows_near_the_viewport() {
+    let dst = tempdir().unwrap();
+    let files: Vec<PathBuf> = (0..1000)
+        .map(|i| PathBuf::from(format!("/in/{i:04}.jpg")))
+        .collect();
+    let session = SortSession::from_file_list(
+        files,
+        Location::local("/in".into()),
+        Location::local(dst.path().into()),
+    )
+    .unwrap();
+    let session = SessionRef::new(session);
+    let snapshot = Snapshot::of(&session.lock().unwrap());
+    let (mut sorting, _) = Sorting::start(session, snapshot);
+    let row = super::sorting::ROW_HEIGHT;
+
+    let _ = sorting.update(SortMsg::ListScrolled {
+        offset: 500.0 * row,
+        height: 10.0 * row,
+    });
+    assert_eq!(sorting.visible_rows(), 480..530);
+
+    let _ = sorting.update(SortMsg::ListScrolled {
+        offset: 5000.0 * row, // past the end: clamped to the last screen
+        height: 10.0 * row,
+    });
+    assert_eq!(sorting.visible_rows(), 970..1000);
+}
+
+/// Typing while MOVE TO has lost focus still lands in it, case kept.
+#[test]
+fn unfocused_typing_goes_into_the_prompt() {
+    let (_src, _dst, mut sorting) = sorting_fixture();
+    let _ = sorting.update(SortMsg::InputChanged(String::new()));
+
+    let _ = sorting.on_key(KeyPress::Letter('v'));
+    let _ = sorting.on_key(KeyPress::Letter('a'));
+    assert_eq!(sorting.input, "va");
+    assert_eq!(sorting.suggestions[0], "vacation-2026");
+
+    let _ = sorting.on_key(KeyPress::Letter('C'));
+    assert_eq!(sorting.input, "vaC", "typed case is kept");
+}
+
+/// Esc while sorting, and N (any case) on the Done screen, return to setup.
+#[test]
+fn escape_and_new_session_return_to_setup() {
+    let (mut app, _) = App::new(Flags::default());
+    let (_src, _dst, sorting) = sorting_fixture();
+    app.sorting = Some(sorting);
+    let _ = app.update(Message::Key(KeyPress::Escape));
+    assert!(app.sorting.is_none(), "Esc must leave the sorting screen");
+
+    let (_src, _dst, mut sorting) = sorting_fixture();
+    for _ in 0..4 {
+        let result = worker::apply_op(&sorting.session, SessionOp::Skip);
+        let _ = sorting.update(SortMsg::OpDone(result));
+    }
+    app.sorting = Some(sorting);
+    let _ = app.update(Message::Key(KeyPress::Letter('N')));
+    assert!(app.sorting.is_none(), "N on the Done screen starts over");
+}

@@ -1,0 +1,49 @@
+//! Done screen (scratch 3.4): totals plus BACK / NEW SESSION / QUIT.
+
+use iced::widget::{Space, column, container, row};
+use iced::{Alignment, Element, Length};
+
+use super::message::{Message, SortMsg};
+use crate::theme;
+use crate::widgets::{body, caps_label, neutral_button, primary_button, with_close_bar};
+use crate::worker::Snapshot;
+
+pub fn view(snapshot: &Snapshot) -> Element<'_, Message> {
+    let p = snapshot.progress;
+    let stats = column![
+        stat_line("moved", p.moved),
+        stat_line("skipped", p.skipped),
+        stat_line("total", p.total),
+    ]
+    .spacing(6);
+    let actions = row![
+        neutral_button("◀ back [z]", Message::Sort(SortMsg::Back)),
+        neutral_button("new session [n]", Message::ToSetup),
+        primary_button("quit [q]", Message::Quit),
+    ]
+    .spacing(16);
+    let content = column![
+        caps_label("▓▓ all sorted ▓▓", theme::PRIMARY),
+        Space::new().height(Length::Fixed(8.0)),
+        stats,
+        Space::new().height(Length::Fixed(8.0)),
+        actions,
+    ]
+    .spacing(18)
+    .align_x(Alignment::Center);
+    let centered = container(content)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill);
+    container(with_close_bar(centered.into()))
+        .padding(14)
+        .style(theme::root)
+        .into()
+}
+
+/// `moved ........... 211` with dot leaders, the body font is monospaced.
+fn stat_line<'a>(label: &str, value: usize) -> Element<'a, Message> {
+    const WIDTH: usize = 24;
+    let number = value.to_string();
+    let dots = ".".repeat(WIDTH.saturating_sub(label.len() + number.len() + 2));
+    body(format!("{label} {dots} {number}"), theme::TEXT)
+}
