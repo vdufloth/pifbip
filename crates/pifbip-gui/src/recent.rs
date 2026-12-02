@@ -4,7 +4,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use pifbip_core::paths::xdg_dir;
+use pifbip_core::paths::config_dir;
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::Lang;
@@ -19,9 +19,10 @@ pub struct Recent {
     pub lang: Lang,
 }
 
-/// `$XDG_CONFIG_HOME/pifbip/recent.toml`, falling back to `~/.config`.
+/// `recent.toml` in the user's settings folder: `$XDG_CONFIG_HOME/pifbip`
+/// (else `~/.config/pifbip`), or `%APPDATA%\pifbip` on Windows.
 pub fn default_path() -> Option<PathBuf> {
-    let base = xdg_dir("XDG_CONFIG_HOME", ".config")?;
+    let base = config_dir()?;
     Some(base.join("pifbip").join("recent.toml"))
 }
 

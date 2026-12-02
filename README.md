@@ -107,6 +107,16 @@ Use scp-style `host:/path`, `user@host:/path`, or any alias from `~/.ssh/config`
 
 Moves within one machine are a plain rename. Moves between machines copy the file, verify its size, and only then delete the original, so an interrupted transfer never loses a file. Remote previews are downloaded to `~/.cache/pifbip/` (the next three files are prefetched) and removed when the session ends. The remote side needs a POSIX shell with `find`, `mv`, `mkdir`, `cat` and `wc`.
 
+## Releasing
+
+Releases are cut from `master` by [release-please](https://github.com/googleapis/release-please):
+
+- PRs are squash-merged, and each PR title is a [Conventional Commit](https://www.conventionalcommits.org/) (`feat: …` → minor, `fix: …` → patch, `feat!: …` → major; `docs:`, `ci:`, `chore:` … don't release). The **PR title** check enforces this.
+- release-please keeps a `release vX.Y.Z` PR open with the version bump (`Cargo.toml`, `Cargo.lock`) and `CHANGELOG.md`. Merging it tags `vX.Y.Z` and publishes a GitHub Release.
+- The release workflow then attaches self-contained `pifbip-gui` downloads: `pifbip-gui-vX.Y.Z-linux-x86_64.tar.gz` (built on Ubuntu 22.04, needs only glibc) and `pifbip-gui-vX.Y.Z-windows-x86_64.zip` (static C runtime), each with a `.sha256`.
+
+On Windows, SSH locations are not supported yet (Windows' OpenSSH has no connection multiplexing); local folders work. PDF and video previews need `pdftoppm` and `ffmpeg` on the `PATH`.
+
 ## Testing
 
 ```bash

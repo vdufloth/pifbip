@@ -1,0 +1,88 @@
+# Releases from master. release-please keeps a "release vX.Y.Z" PR open with
+# the version bump (Cargo.toml + Cargo.lock) and CHANGELOG.md, computed from
+# Conventional Commit titles (feat: minor, fix: patch, feat!: major). Merging
+# that PR tags vX.Y.Z and publishes a GitHub Release; the build job then
+# attaches self-contained GUI downloads for Linux and Windows.
+name: Release
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  gui-binaries:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Oldest supported Ubuntu runner: the binary then runs on any
+          # distribution with this glibc or newer.
+          - os: ubuntu-22.04
+            platform: linux-x86_64
+          - os: windows-latest
+            platform: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      TAG: ${{ needs.release-please.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build pifbip-gui
+        shell: bash
+        # Static C runtime on Windows: the .exe needs no Visual C++ redistributable.
+        env:
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+        run: cargo build --release --locked -p pifbip-gui
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          name="pifbip-gui-${TAG}-${{ matrix.platform }}"
+          mkdir -p "dist/$name"
+          cp target/release/pifbip-gui README.md LICENSE "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "pifbip-gui-$env:TAG-${{ matrix.platform }}"
+          New-Item -ItemType Directory -Force "dist/$name" | Out-Null
+          Copy-Item target/release/pifbip-gui.exe, README.md, LICENSE "dist/$name/"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+          $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Out-File -Encoding ascii "dist/$name.zip.sha256"
+
+      - name: Attach to the GitHub Release
+        shell: bash
+        run: gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.sha256 --clobber

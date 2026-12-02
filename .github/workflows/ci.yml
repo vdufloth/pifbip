@@ -46,3 +46,24 @@ jobs:
           name: cli-scenario-logs
           path: target/cli-scenarios
           if-no-files-found: ignore
+
+  # Release downloads include Windows; catch Windows-only build breaks on
+  # every PR instead of at release time.
+  windows-gui:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Lint the GUI for Windows
+        run: cargo clippy --locked -p pifbip-gui -- -D warnings

@@ -58,11 +58,15 @@ pub fn view(form: &SetupForm, lang: Lang) -> Element<'_, Message> {
         .into()
 }
 
-/// Wordmark with the tagline underneath in the brand color.
+/// Wordmark with the tagline and version underneath.
 fn header<'a>(t: &'static Texts) -> Element<'a, Message> {
-    column![wordmark(44.0), body(t.tagline, theme::PRIMARY)]
-        .spacing(10)
-        .into()
+    let version = concat!("v", env!("CARGO_PKG_VERSION"));
+    column![
+        wordmark(44.0),
+        row![body(t.tagline, theme::PRIMARY), body(version, theme::MUTED)].spacing(16)
+    ]
+    .spacing(10)
+    .into()
 }
 
 fn endpoint_block<'a>(
