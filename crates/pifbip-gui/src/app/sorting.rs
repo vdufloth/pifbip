@@ -234,11 +234,18 @@ impl Sorting {
         )
     }
 
-    /// Keys while the rename dialog is open. Enter comes from the input's
-    /// own submit, so it is not handled here (it would submit twice).
+    /// Keys while the rename dialog is open.
     fn on_rename_key(&mut self, key: KeyPress) -> Task<Message> {
+        if self.rename.as_ref().is_some_and(|d| d.pending.is_some()) {
+            // Frozen while renaming: closing or editing now would lose track
+            // of the result.
+            return Task::none();
+        }
         match key {
             KeyPress::Escape => self.close_rename(),
+            // Normally the input submits; this covers an unfocused input. A
+            // second submit from the same key press is ignored as pending.
+            KeyPress::Enter => self.submit_rename(),
             KeyPress::Letter(typed) => {
                 // Typing lands in the dialog even if its input lost focus.
                 let text = self.rename.as_ref().map(|d| format!("{}{typed}", d.input));
@@ -268,7 +275,7 @@ impl Sorting {
     }
 
     fn edit_rename(&mut self, text: String) {
-        if let Some(dialog) = &mut self.rename {
+        if let Some(dialog) = self.rename.as_mut().filter(|d| d.pending.is_none()) {
             dialog.input = text;
             dialog.error = None;
         }
@@ -278,13 +285,13 @@ impl Sorting {
         let Some(dialog) = &mut self.rename else {
             return Task::none();
         };
-        if dialog.busy {
+        if dialog.pending.is_some() {
             return Task::none();
         }
         let Some(new) = dialog.wanted() else {
             return self.close_rename();
         };
-        dialog.busy = true;
+        dialog.pending = Some(new.clone());
         worker::rename_folder(self.session.clone(), dialog.current.clone(), new)
             .map(|result| Message::Sort(SortMsg::Renamed(result)))
     }
@@ -293,15 +300,15 @@ impl Sorting {
         let Some(dialog) = &mut self.rename else {
             return Task::none();
         };
+        let to = dialog.pending.take().unwrap_or_default();
         let snapshot = match result {
             Ok(snapshot) => snapshot,
             Err(reason) => {
-                dialog.busy = false;
                 dialog.error = Some(reason);
                 return focus_end(RENAME_INPUT_ID);
             }
         };
-        let (from, to) = (dialog.current.clone(), dialog.input.trim().to_string());
+        let from = dialog.current.clone();
         self.snapshot = snapshot;
         // A prompt that named the old folder now names the new one.
         let input = if self.input.trim() == from {

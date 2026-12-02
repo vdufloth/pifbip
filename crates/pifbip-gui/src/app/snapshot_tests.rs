@@ -449,3 +449,30 @@ fn rename_now(sorting: &Sorting, old: &str, new: &str) -> Result<Snapshot, Strin
     session.rename_subdir(old, new).map_err(|e| e.to_string())?;
     Ok(Snapshot::of(&session))
 }
+
+/// While a rename runs the dialog is frozen: Esc and typing are ignored, and
+/// the result reports the name that was actually sent.
+#[test]
+fn rename_dialog_freezes_while_renaming() {
+    let (_src, dst, mut sorting) = sorting_fixture();
+    let _ = sorting.on_key(KeyPress::CtrlR);
+    let current = sorting.rename.as_ref().unwrap().current.clone();
+    let _ = sorting.update(SortMsg::RenameInput("trip".into()));
+    let _ = sorting.update(SortMsg::SubmitRename);
+
+    let _ = sorting.on_key(KeyPress::Letter('x'));
+    let _ = sorting.on_key(KeyPress::Escape);
+    let dialog = sorting.rename.as_ref().expect("Esc ignored while renaming");
+    assert_eq!(dialog.input, "trip", "typing ignored while renaming");
+
+    let result = rename_now(&sorting, &current, "trip");
+    let _ = sorting.update(SortMsg::Renamed(result));
+    assert!(dst.path().join("trip").is_dir());
+    assert_eq!(
+        sorting.status,
+        super::sorting::Status::Renamed {
+            from: current,
+            to: "trip".into()
+        }
+    );
+}
