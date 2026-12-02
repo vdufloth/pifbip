@@ -68,7 +68,7 @@ jobs:
         run: |
           name="pifbip-gui-${TAG}-${{ matrix.platform }}"
           mkdir -p "dist/$name"
-          cp target/release/pifbip-gui README.md LICENSE "dist/$name/"
+          cp target/release/pifbip-gui README.md README.pt-BR.md LICENSE "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 
@@ -78,7 +78,7 @@ jobs:
         run: |
           $name = "pifbip-gui-$env:TAG-${{ matrix.platform }}"
           New-Item -ItemType Directory -Force "dist/$name" | Out-Null
-          Copy-Item target/release/pifbip-gui.exe, README.md, LICENSE "dist/$name/"
+          Copy-Item target/release/pifbip-gui.exe, README.md, README.pt-BR.md, LICENSE "dist/$name/"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
           $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
           # LF ending, so `sha256sum -c` on Linux/macOS reads the filename as-is.
