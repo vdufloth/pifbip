@@ -14,6 +14,7 @@ use pifbip_core::location::Location;
 use pifbip_core::{FileStatus, SortSession};
 
 use super::message::{Endpoint, KeyPress, Message, Mode, SetupMsg, SortMsg};
+use super::rename::RENAME_INPUT_ID;
 use super::setup::{Probe, SetupForm};
 use super::sorting::{PROMPT_ID, PreviewSlot, Sorting};
 use super::{App, Flags, done_view, lang_view, setup_view, sorting_view};
@@ -235,8 +236,8 @@ fn done_screen() {
     );
 }
 
-/// End to end through the real widgets: focus the prompt, type a folder,
-/// press Enter, and the file lands there.
+/// End to end through the real widgets: focus the prompt, type part of a
+/// folder name, press Enter, and the file lands in the selected match.
 #[test]
 fn typing_a_folder_and_pressing_enter_moves_the_file() {
     let (src, dst, mut sorting) = sorting_fixture();
@@ -249,7 +250,7 @@ fn typing_a_folder_and_pressing_enter_moves_the_file() {
             sorting_view::view(&sorting, Lang::En.texts()),
         );
         ui.click(PROMPT_ID).expect("prompt is on screen");
-        ui.typewrite("screenshots");
+        ui.typewrite("2025");
         ui.tap_key(Key::Named(Named::Enter));
         ui.into_messages().collect()
     };
@@ -263,13 +264,39 @@ fn typing_a_folder_and_pressing_enter_moves_the_file() {
         }
     }
     assert!(submitted, "Enter in the prompt must submit");
-    assert_eq!(sorting.input, "screenshots");
+    let selected = sorting.suggestions[sorting.selected].clone();
+    assert_eq!(selected, "vacation-2025");
 
-    let result = worker::apply_op(&sorting.session, SessionOp::MoveTo(sorting.input.clone()));
+    let result = worker::apply_op(&sorting.session, SessionOp::MoveTo(selected));
     let _ = sorting.update(SortMsg::OpDone(result));
-    assert!(dst.path().join("screenshots/IMG_0043.png").exists());
+    assert!(dst.path().join("vacation-2025/IMG_0043.png").exists());
     assert!(!src.path().join("IMG_0043.png").exists());
     assert_eq!(sorting.snapshot.progress.moved, 2);
+    assert_eq!(
+        sorting.suggestions[0], "vacation-2025",
+        "the next file preselects the previous folder"
+    );
+}
+
+/// Enter only moves to an existing folder; Ctrl+N creates the typed one and
+/// refuses an empty name (the session refuses existing folders).
+#[test]
+fn enter_needs_a_match_and_ctrl_n_creates() {
+    let (_src, _dst, mut sorting) = sorting_fixture();
+    let status = |s: &Sorting| s.status.clone();
+    use super::sorting::Status;
+
+    let _ = sorting.update(SortMsg::InputChanged("zzz".into()));
+    let _ = sorting.update(SortMsg::Submit);
+    assert_eq!(status(&sorting), Status::NoMatchingFolder);
+
+    let _ = sorting.update(SortMsg::InputChanged("  ".into()));
+    let _ = sorting.on_key(KeyPress::CtrlN);
+    assert_eq!(status(&sorting), Status::NewFolderUnnamed);
+
+    let _ = sorting.update(SortMsg::InputChanged("brand-new".into()));
+    let _ = sorting.on_key(KeyPress::CtrlN);
+    assert!(sorting.busy, "a new name starts the move");
 }
 
 /// A download that fails after the user already moved on must not replace
@@ -370,4 +397,137 @@ fn suggestion_window_follows_the_selection() {
     sorting.suggestions.truncate(3);
     sorting.selected = 0;
     assert_eq!(sorting.suggestion_window(), 0..3);
+}
+
+/// Ctrl+R opens the dialog on the highlighted folder; typing the new name
+/// through the real widget and pressing Enter renames it on disk, and the
+/// prompt follows the new name.
+#[test]
+fn ctrl_r_renames_the_selected_folder() {
+    let (_src, dst, mut sorting) = sorting_fixture();
+    let _ = sorting.on_key(KeyPress::Down); // "vac" → vacation-2025
+    let selected = sorting.suggestions[sorting.selected].clone();
+    let _ = sorting.on_key(KeyPress::CtrlR);
+    assert_eq!(sorting.rename.as_ref().unwrap().current, selected);
+    render("5-rename", sorting_view::view(&sorting, Lang::En.texts()));
+
+    let _ = sorting.update(SortMsg::RenameInput(String::new()));
+    let messages: Vec<Message> = {
+        let mut ui = Simulator::with_size(
+            theme::settings(),
+            WINDOW,
+            sorting_view::view(&sorting, Lang::En.texts()),
+        );
+        ui.click(RENAME_INPUT_ID)
+            .expect("rename input is on screen");
+        ui.typewrite("trip-2025");
+        ui.tap_key(Key::Named(Named::Enter));
+        ui.into_messages().collect()
+    };
+    let mut submitted = false;
+    for message in messages {
+        match message {
+            Message::Sort(SortMsg::SubmitRename) => submitted = true,
+            Message::Sort(msg) => drop(sorting.update(msg)),
+            _ => {}
+        }
+    }
+    assert!(submitted, "Enter in the dialog must submit");
+
+    let result = worker::rename_now(&sorting.session, &selected, "trip-2025");
+    let _ = sorting.update(SortMsg::Renamed(result));
+    assert!(sorting.rename.is_none(), "dialog closes after a rename");
+    assert!(dst.path().join("trip-2025").is_dir());
+    assert!(!dst.path().join(&selected).exists());
+    assert!(sorting.snapshot.listing.contains(&"trip-2025".to_string()));
+}
+
+/// A refused name keeps the dialog open with the reason; Esc closes it
+/// without leaving the sorting screen, and Ctrl+R with nothing selected
+/// only explains why.
+#[test]
+fn rename_errors_stay_in_the_dialog() {
+    let (mut app, _) = App::new(Flags::default());
+    let _ = app.update(Message::PickLanguage(Lang::En));
+    let (_src, dst, mut sorting) = sorting_fixture();
+    let _ = sorting.on_key(KeyPress::CtrlR);
+    let current = sorting.rename.as_ref().unwrap().current.clone();
+    let result = worker::rename_now(&sorting.session, &current, "invoices");
+    let _ = sorting.update(SortMsg::Renamed(result));
+    let dialog = sorting.rename.as_ref().expect("dialog stays open");
+    assert!(dialog.error.as_deref().unwrap().contains("already exists"));
+    assert!(dst.path().join(&current).is_dir());
+
+    app.sorting = Some(sorting);
+    let _ = app.update(Message::Key(KeyPress::Escape));
+    let sorting = app.sorting.as_mut().expect("Esc only closes the dialog");
+    assert!(sorting.rename.is_none());
+
+    let _ = sorting.update(SortMsg::InputChanged("zzz-no-match".into()));
+    let _ = sorting.on_key(KeyPress::CtrlR);
+    assert!(sorting.rename.is_none());
+    assert_eq!(sorting.status, super::sorting::Status::NothingToRename);
+}
+
+/// While a rename runs the dialog is frozen: Esc and typing are ignored, and
+/// the result reports the name that was actually sent.
+#[test]
+fn rename_dialog_freezes_while_renaming() {
+    let (_src, dst, mut sorting) = sorting_fixture();
+    let _ = sorting.on_key(KeyPress::CtrlR);
+    let current = sorting.rename.as_ref().unwrap().current.clone();
+    let _ = sorting.update(SortMsg::RenameInput("trip".into()));
+    let _ = sorting.update(SortMsg::SubmitRename);
+
+    let _ = sorting.on_key(KeyPress::Letter('x'));
+    let _ = sorting.on_key(KeyPress::Escape);
+    let dialog = sorting.rename.as_ref().expect("Esc ignored while renaming");
+    assert_eq!(dialog.input, "trip", "typing ignored while renaming");
+
+    let result = worker::rename_now(&sorting.session, &current, "trip");
+    let _ = sorting.update(SortMsg::Renamed(result));
+    assert!(dst.path().join("trip").is_dir());
+    assert_eq!(
+        sorting.status,
+        super::sorting::Status::Renamed {
+            from: current,
+            to: "trip".into()
+        }
+    );
+}
+
+/// Ctrl+N onto an existing folder is refused by the session and explained.
+#[test]
+fn ctrl_n_onto_an_existing_folder_is_refused() {
+    let (src, _dst, mut sorting) = sorting_fixture();
+    let _ = sorting.update(SortMsg::InputChanged("invoices".into()));
+    let result = worker::apply_op(&sorting.session, SessionOp::MoveToNew("invoices".into()));
+    let _ = sorting.update(SortMsg::OpDone(result));
+    assert_eq!(
+        sorting.status,
+        super::sorting::Status::Done(pifbip_core::Outcome::FolderExists("invoices".into()))
+    );
+    assert!(src.path().join("IMG_0043.png").exists());
+    assert_eq!(sorting.input, "invoices", "typed text kept to fix it");
+}
+
+/// Space on an empty prompt skips (typed or with the prompt unfocused);
+/// inside a name it is just a space.
+#[test]
+fn space_on_an_empty_prompt_skips() {
+    let (_src, _dst, mut sorting) = sorting_fixture();
+    let _ = sorting.update(SortMsg::InputChanged("my".into()));
+    let _ = sorting.update(SortMsg::InputChanged("my ".into()));
+    assert_eq!(sorting.input, "my ");
+    assert!(!sorting.busy);
+
+    let _ = sorting.update(SortMsg::InputChanged(String::new()));
+    let _ = sorting.update(SortMsg::InputChanged(" ".into()));
+    assert!(sorting.busy, "space on an empty prompt starts a skip");
+    assert_eq!(sorting.input, "", "the space is not typed");
+
+    let (_src, _dst, mut sorting) = sorting_fixture();
+    let _ = sorting.update(SortMsg::InputChanged(String::new()));
+    let _ = sorting.on_key(KeyPress::Letter(' '));
+    assert!(sorting.busy, "unfocused space skips too");
 }

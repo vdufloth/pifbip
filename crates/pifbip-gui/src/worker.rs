@@ -71,11 +71,14 @@ impl Snapshot {
 #[derive(Debug, Clone)]
 pub enum SessionOp {
     MoveTo(String),
+    /// Move into a folder that must not exist yet (Ctrl+N).
+    MoveToNew(String),
     Skip,
     Back,
 }
 
 pub type OpResult = Result<(Outcome, Snapshot), String>;
+pub type RenameResult = Result<Snapshot, String>;
 pub type OpenResult = Result<(SessionRef, Snapshot), String>;
 
 /// Run `job` on a fresh OS thread and deliver its result as a task output.
@@ -119,10 +122,24 @@ pub fn apply_op(session: &SessionRef, op: SessionOp) -> OpResult {
     let mut guard = session.lock()?;
     let outcome = match op {
         SessionOp::MoveTo(subfolder) => guard.move_to(&subfolder),
+        SessionOp::MoveToNew(subfolder) => guard.move_to_new(&subfolder),
         SessionOp::Skip => guard.skip(),
         SessionOp::Back => guard.go_back(),
     };
     Ok((outcome, Snapshot::of(&guard)))
+}
+
+/// Rename on a background thread; see [`rename_now`].
+pub fn rename_folder(session: SessionRef, old: String, new: String) -> Task<RenameResult> {
+    off_thread(move || rename_now(&session, &old, &new))
+}
+
+/// Rename destination folder `old` to `new` now (blocking) and return a
+/// fresh snapshot (the suggestion listing changes).
+pub fn rename_now(session: &SessionRef, old: &str, new: &str) -> RenameResult {
+    let mut guard = session.lock()?;
+    guard.rename_subdir(old, new).map_err(|e| e.to_string())?;
+    Ok(Snapshot::of(&guard))
 }
 
 /// Connect to a location and count what the setup screen's TEST button

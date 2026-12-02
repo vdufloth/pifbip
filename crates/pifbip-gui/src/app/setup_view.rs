@@ -9,8 +9,8 @@ use super::setup::{EndpointField, Probe, SetupForm};
 use crate::i18n::{Lang, Texts};
 use crate::theme;
 use crate::widgets::{
-    BODY_SIZE, LABEL_SIZE, body, caps_label, close_button, flag_button, hrule, key_hints,
-    neutral_button, primary_button, wordmark,
+    BODY_SIZE, LABEL_SIZE, body, caps_label, close_button, error_line, flag_button, hrule,
+    key_hints, neutral_button, primary_button, wordmark,
 };
 
 const FORM_WIDTH: f32 = 760.0;
@@ -28,7 +28,7 @@ pub fn view(form: &SetupForm, lang: Lang) -> Element<'_, Message> {
     .max_width(FORM_WIDTH);
 
     if let Some(error) = &form.error {
-        content = content.push(body(format!("✗ {error}"), theme::PRIMARY));
+        content = content.push(error_line(error));
     }
     content = content.push(row![
         Space::new().width(Length::Fill),
@@ -140,7 +140,7 @@ fn probe_line<'a>(field: &'a EndpointField, t: &'static Texts) -> Element<'a, Me
             format!("✓ {}", (t.probe_summary)(*files, *folders)),
             theme::OK,
         ),
-        Probe::Failed(reason) => body(format!("✗ {reason}"), theme::PRIMARY),
+        Probe::Failed(reason) => error_line(reason),
     }
 }
 

@@ -227,8 +227,16 @@ impl SshStore {
         fs::rename(&part, cached)
     }
 
+    /// Drop the cached copy of `remote`. A renamed folder takes its cached
+    /// children with it, or they would be served for different files that
+    /// later take the old path.
     fn forget_cached(&self, remote: &Path) {
-        let _ = fs::remove_file(self.cache_path(remote));
+        let cached = self.cache_path(remote);
+        if cached.is_dir() {
+            let _ = fs::remove_dir_all(cached);
+        } else {
+            let _ = fs::remove_file(cached);
+        }
     }
 }
 

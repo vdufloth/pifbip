@@ -3,6 +3,8 @@
 mod done_view;
 mod lang_view;
 pub mod message;
+mod rename;
+mod rename_view;
 mod setup;
 mod setup_view;
 mod sorting;
@@ -198,7 +200,9 @@ impl App {
         }
         match &mut self.sorting {
             Some(sorting) if sorting.snapshot.is_done() => self.on_done_key(key),
-            Some(_) if key == KeyPress::Escape => self.update(Message::ToSetup),
+            Some(sorting) if key == KeyPress::Escape && !sorting.has_dialog() => {
+                self.update(Message::ToSetup)
+            }
             Some(sorting) => sorting.on_key(key),
             None if key == KeyPress::Tab => operation::focus_next(),
             None => Task::none(),

@@ -86,16 +86,18 @@ pifbip-gui ~/Downloads nas:/srv/photos/sorted -d 1
 
 0. **Language** — pick **English** or **Português (Brasil)** with ←/→ and Enter (or click a flag). Shown at every start with your last choice preselected; the flag at the top left of setup reopens it.
 1. **Setup** — choose the origin and destination. Each has a **LOCAL / SSH** toggle; typing `host:/path` switches to SSH automatically. **TEST** connects and counts files and folders; **BROWSE** opens the native folder picker (local only). The last values and the language are remembered in `~/.config/pifbip/recent.toml`.
-2. **Sorting** — the file list is on the left (moved/skipped files dimmed, current file marked ▶), the preview on the right. Type a folder in the **MOVE TO** prompt.
+2. **Sorting** — the file list is on the left (moved/skipped files dimmed, current file marked ▶), the preview on the right. Type in the **MOVE TO** prompt to filter the destination folders.
 3. **Done** — totals, with **BACK** to revisit the last file, **NEW SESSION**, or **QUIT**.
 
 | Key | Action |
 |---|---|
-| **Enter** | Move to the typed folder (created if missing); empty input skips |
+| **Enter** | Move to the selected folder. On each new file the previous folder is preselected, so Enter alone repeats the last move |
+| **Ctrl+N** | Create the typed folder and move there (refused if empty or the folder already exists) |
 | **Tab** | Complete the highlighted suggestion |
 | **↑ / ↓** | Select a suggestion |
-| **Ctrl+S** or **→** (empty prompt) | Skip |
+| **Space** or **→** (empty prompt) | Skip |
 | **Ctrl+Z** or **←** (empty prompt) | Back one file, undoing its move |
+| **Ctrl+R** | Rename the highlighted destination folder: a dialog shows its current name with an edit for the new one (Enter renames, Esc cancels) |
 | **Esc** | Return to the setup screen |
 | any letter | Typed into **MOVE TO**, even if it lost focus |
 

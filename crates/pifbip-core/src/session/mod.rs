@@ -49,6 +49,8 @@ pub enum Outcome {
     Skipped,
     Undone,
     MoveError(String),
+    /// [`SortSession::move_to_new`] found the folder already there.
+    FolderExists(String),
     AtStart,
     Done,
 }
@@ -228,6 +230,24 @@ impl SortSession {
     /// Move the current file into `subfolder` under the destination, then
     /// advance. On any error the session stays on the same file, so a network
     /// hiccup never silently passes over it.
+    /// Move into a folder that must not exist yet, so a name meant to be new
+    /// never merges into an existing folder (including one that differs only
+    /// in case on a case-insensitive filesystem, or one deeper than listed).
+    pub fn move_to_new(&mut self, subfolder: &str) -> Outcome {
+        if self.current_source().is_none() {
+            return Outcome::Done;
+        }
+        if let Err(reason) = check_subfolder(subfolder) {
+            return Outcome::MoveError(reason);
+        }
+        let target_dir = self.destination.root.join(subfolder);
+        match self.destination.store.exists(&target_dir) {
+            Ok(true) => Outcome::FolderExists(subfolder.to_string()),
+            Ok(false) => self.move_to(subfolder),
+            Err(e) => Outcome::MoveError(format!("checking folder: {e}")),
+        }
+    }
+
     pub fn move_to(&mut self, subfolder: &str) -> Outcome {
         let Some((source_store, source)) = self.current_source() else {
             return Outcome::Done;
@@ -400,10 +420,22 @@ impl SortSession {
     /// Rename a destination subfolder. Recent-dir bookkeeping is updated so
     /// suggestions stay consistent.
     pub fn rename_subdir(&mut self, old: &str, new: &str) -> io::Result<()> {
-        for name in [old, new] {
-            check_subfolder(name).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        check_subfolder(old).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        check_folder_name(new).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        if old == new {
+            return Ok(());
         }
         let root = &self.destination.root;
+        // Over ssh `mv` would move `old` *into* an existing `new`; refuse
+        // instead of merging folders by accident. A case-only change is let
+        // through: on case-insensitive filesystems `new` "exists" as `old`.
+        let case_only = old.to_lowercase() == new.to_lowercase();
+        if !case_only && self.destination.store.exists(&root.join(new))? {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("'{new}' already exists in the destination; choose another name"),
+            ));
+        }
         self.destination
             .store
             .rename(&root.join(old), &root.join(new))?;
@@ -456,6 +488,18 @@ fn check_subfolder(subfolder: &str) -> Result<(), String> {
     Err(format!(
         "'{subfolder}' is not a folder inside the destination; expected a relative name like 'photos/2026'"
     ))
+}
+
+/// A rename keeps the folder where it is, so the new name must be a single
+/// folder name: a `/` would move it under another folder instead.
+fn check_folder_name(name: &str) -> Result<(), String> {
+    let mut components = Path::new(name).components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(_)), None) => Ok(()),
+        _ => Err(format!(
+            "'{name}' is not a folder name; expected a single name without '/', like 'trip-2025'"
+        )),
+    }
 }
 
 #[cfg(test)]

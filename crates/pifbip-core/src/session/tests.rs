@@ -329,3 +329,57 @@ fn failed_nested_create_removes_the_levels_it_made() {
     assert!(!dst.path().join("photos").exists(), "partial level removed");
     assert!(src.path().join("a.txt").exists());
 }
+
+#[test]
+fn rename_refuses_an_existing_name() {
+    let (_src, dst, mut s) = local_session(&["a.txt"]);
+    fs::create_dir(dst.path().join("old")).unwrap();
+    fs::create_dir(dst.path().join("taken")).unwrap();
+    s.refresh_subdirs().unwrap();
+
+    let err = s.rename_subdir("old", "taken").unwrap_err();
+
+    assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+    assert!(dst.path().join("old").is_dir(), "nothing was moved");
+}
+
+#[test]
+fn rename_refuses_names_that_would_move_the_folder() {
+    let (_src, dst, mut s) = local_session(&["a.txt"]);
+    fs::create_dir_all(dst.path().join("trip")).unwrap();
+    fs::create_dir_all(dst.path().join("2025")).unwrap();
+    s.refresh_subdirs().unwrap();
+
+    for bad in ["2025/trip", "../trip", "", "/tmp/trip"] {
+        let err = s.rename_subdir("trip", bad).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{bad:?}");
+    }
+    assert!(dst.path().join("trip").is_dir());
+}
+
+#[test]
+fn rename_allows_a_case_only_change() {
+    let (_src, dst, mut s) = local_session(&["a.txt"]);
+    fs::create_dir(dst.path().join("Photos")).unwrap();
+    s.refresh_subdirs().unwrap();
+
+    s.rename_subdir("Photos", "photos").unwrap();
+
+    assert!(s.subdir_listing().contains(&"photos".to_string()));
+    assert!(dst.path().join("photos").is_dir());
+}
+
+#[test]
+fn move_to_new_refuses_an_existing_folder() {
+    let (src, dst, mut s) = local_session(&["a.txt"]);
+    fs::create_dir_all(dst.path().join("pics/deep")).unwrap();
+
+    assert_eq!(
+        s.move_to_new("pics/deep"),
+        Outcome::FolderExists("pics/deep".into())
+    );
+    assert!(src.path().join("a.txt").exists(), "nothing moved");
+
+    assert!(matches!(s.move_to_new("fresh"), Outcome::Moved { .. }));
+    assert!(dst.path().join("fresh/a.txt").exists());
+}

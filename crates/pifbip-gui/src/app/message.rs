@@ -6,7 +6,7 @@ use iced::window;
 
 use crate::i18n::Lang;
 use crate::preview::PreviewResult;
-use crate::worker::{OpResult, OpenResult};
+use crate::worker::{OpResult, OpenResult, RenameResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Endpoint {
@@ -35,7 +35,7 @@ pub enum SetupMsg {
 #[derive(Debug, Clone)]
 pub enum SortMsg {
     InputChanged(String),
-    /// Enter: move to the typed folder (empty input = skip).
+    /// Enter: move to the selected folder (or the offered new one).
     Submit,
     Back,
     Pick(usize),
@@ -48,6 +48,11 @@ pub enum SortMsg {
         height: f32,
     },
     VideoTick,
+    RenameInput(String),
+    /// Enter in the rename dialog.
+    SubmitRename,
+    /// The rename finished: the fresh snapshot, or why it failed.
+    Renamed(RenameResult),
 }
 
 /// Keys the app reacts to globally (outside of text editing).
@@ -60,8 +65,9 @@ pub enum KeyPress {
     Right,
     Escape,
     Enter,
-    CtrlS,
+    CtrlN,
     CtrlZ,
+    CtrlR,
     /// A printable character no widget consumed, as typed (case kept):
     /// Done-screen shortcuts, or text for the MOVE TO prompt when it lost
     /// focus.
@@ -100,8 +106,11 @@ pub fn key_listener(event: iced::Event, status: Status, _window: window::Id) -> 
         return None;
     };
     let press = match (key.as_ref(), modifiers.command()) {
-        (Key::Character("s"), true) => KeyPress::CtrlS,
+        // A free Space is text too: on an empty prompt it means skip.
+        (Key::Named(Named::Space), false) if status == Status::Ignored => KeyPress::Letter(' '),
+        (Key::Character("n"), true) => KeyPress::CtrlN,
         (Key::Character("z"), true) => KeyPress::CtrlZ,
+        (Key::Character("r"), true) => KeyPress::CtrlR,
         (Key::Named(named), _) => named_key(named)?,
         // Characters typed into an input are captured; only free ones count.
         (Key::Character(_), false) if status == Status::Ignored => {
