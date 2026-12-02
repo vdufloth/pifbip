@@ -16,7 +16,8 @@ use pifbip_core::{FileStatus, SortSession};
 use super::message::{Endpoint, KeyPress, Message, Mode, SetupMsg, SortMsg};
 use super::setup::{Probe, SetupForm};
 use super::sorting::{PROMPT_ID, PreviewSlot, Sorting};
-use super::{App, Flags, done_view, setup_view, sorting_view};
+use super::{App, Flags, done_view, lang_view, setup_view, sorting_view};
+use crate::i18n::Lang;
 use crate::preview;
 use crate::recent::Recent;
 use crate::theme;
@@ -123,27 +124,68 @@ fn sorting_fixture() -> (TempDir, TempDir, Sorting) {
     (src, dst, sorting)
 }
 
-#[test]
-fn setup_screen() {
+/// Setup with both endpoints tested, as in the design scratch.
+fn tested_setup_form() -> SetupForm {
+    let t = Lang::En.texts();
     let mut form = SetupForm::from_recent(Recent {
         origin: "~/Downloads".into(),
         destination: "nas:/srv/photos/sorted".into(),
         depth: 0,
+        lang: Lang::En,
     });
-    let _ = form.update(SetupMsg::Tested(
-        Endpoint::Origin,
-        Ok("214 files · 3 folders".into()),
-    ));
-    let _ = form.update(SetupMsg::Tested(
-        Endpoint::Destination,
-        Ok("0 files · 37 folders".into()),
-    ));
+    let _ = form.update(SetupMsg::Tested(Endpoint::Origin, Ok((214, 3))), t);
+    let _ = form.update(SetupMsg::Tested(Endpoint::Destination, Ok((0, 37))), t);
+    form
+}
+
+#[test]
+fn setup_screen() {
+    let form = tested_setup_form();
     assert_eq!(form.destination.mode, Mode::Ssh);
     assert_eq!(
         form.origin.probe,
-        Probe::Ready("214 files · 3 folders".into())
+        Probe::Ready {
+            files: 214,
+            folders: 3
+        }
     );
-    render("1-setup", setup_view::view(&form));
+    render("1-setup", setup_view::view(&form, Lang::En));
+}
+
+#[test]
+fn setup_screen_in_portuguese() {
+    render(
+        "1-setup-pt-br",
+        setup_view::view(&tested_setup_form(), Lang::PtBr),
+    );
+}
+
+#[test]
+fn language_screen() {
+    render("0-language", lang_view::view(Lang::PtBr));
+}
+
+/// The language screen opens first with the remembered language
+/// highlighted; arrows switch, Enter confirms, and the choice is saved.
+#[test]
+fn language_screen_keys_pick_and_remember() {
+    let dir = tempdir().unwrap();
+    let flags = Flags {
+        recent_path: Some(dir.path().join("recent.toml")),
+        ..Flags::default()
+    };
+    let (mut app, _) = App::new(flags.clone());
+    assert!(app.choosing_lang);
+    assert_eq!(app.lang, Lang::En);
+
+    let _ = app.update(Message::Key(KeyPress::Right));
+    let _ = app.update(Message::Key(KeyPress::Enter));
+    assert!(!app.choosing_lang);
+    assert_eq!(app.lang, Lang::PtBr);
+
+    let (restarted, _) = App::new(flags);
+    assert!(restarted.choosing_lang, "shown at every start");
+    assert_eq!(restarted.lang, Lang::PtBr, "remembered choice preselected");
 }
 
 #[test]
@@ -153,6 +195,7 @@ fn error_overlay() {
         destination: Some("nas:/srv/photos".into()),
         ..Flags::default()
     });
+    let _ = app.update(Message::PickLanguage(Lang::En));
     let _ = app.update(Message::Opened(Err(
         "destination: ssh nas: cannot connect (exit status: 255): Permission denied (publickey)."
             .into(),
@@ -171,7 +214,11 @@ fn sorting_screen() {
         sorting.snapshot.statuses[..2],
         [FileStatus::Moved, FileStatus::Skipped]
     );
-    render("3-sorting", sorting_view::view(&sorting));
+    render("3-sorting", sorting_view::view(&sorting, Lang::En.texts()));
+    render(
+        "3-sorting-pt-br",
+        sorting_view::view(&sorting, Lang::PtBr.texts()),
+    );
 }
 
 #[test]
@@ -182,7 +229,10 @@ fn done_screen() {
         let _ = sorting.update(SortMsg::OpDone(result));
     }
     assert!(sorting.snapshot.is_done());
-    render("4-done", done_view::view(&sorting.snapshot));
+    render(
+        "4-done",
+        done_view::view(&sorting.snapshot, Lang::En.texts()),
+    );
 }
 
 /// End to end through the real widgets: focus the prompt, type a folder,
@@ -193,7 +243,11 @@ fn typing_a_folder_and_pressing_enter_moves_the_file() {
     let _ = sorting.update(SortMsg::InputChanged(String::new()));
 
     let messages: Vec<Message> = {
-        let mut ui = Simulator::with_size(theme::settings(), WINDOW, sorting_view::view(&sorting));
+        let mut ui = Simulator::with_size(
+            theme::settings(),
+            WINDOW,
+            sorting_view::view(&sorting, Lang::En.texts()),
+        );
         ui.click(PROMPT_ID).expect("prompt is on screen");
         ui.typewrite("screenshots");
         ui.tap_key(Key::Named(Named::Enter));
@@ -284,6 +338,7 @@ fn unfocused_typing_goes_into_the_prompt() {
 #[test]
 fn escape_and_new_session_return_to_setup() {
     let (mut app, _) = App::new(Flags::default());
+    let _ = app.update(Message::PickLanguage(Lang::En));
     let (_src, _dst, sorting) = sorting_fixture();
     app.sorting = Some(sorting);
     let _ = app.update(Message::Key(KeyPress::Escape));

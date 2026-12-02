@@ -1,6 +1,7 @@
 //! The iced application: Setup → (connecting) → Sorting → Done.
 
 mod done_view;
+mod lang_view;
 pub mod message;
 mod setup;
 mod setup_view;
@@ -16,6 +17,8 @@ use iced::widget::{operation, stack};
 use iced::{Element, Subscription, Task};
 
 use pifbip_core::LocationSpec;
+
+use crate::i18n::{Lang, Texts};
 
 use crate::recent::{self, Recent};
 use crate::video::FRAME_INTERVAL;
@@ -41,6 +44,10 @@ enum Overlay {
 }
 
 pub struct App {
+    /// Interface language; also the one highlighted on the language screen.
+    lang: Lang,
+    /// The language screen is showing (first at every start).
+    choosing_lang: bool,
     setup: SetupForm,
     sorting: Option<Sorting>,
     overlay: Option<Overlay>,
@@ -49,18 +56,30 @@ pub struct App {
 
 impl App {
     pub fn new(flags: Flags) -> (Self, Task<Message>) {
+        let initial = initial_values(&flags);
         let app = Self {
-            setup: SetupForm::from_recent(initial_values(&flags)),
+            lang: initial.lang,
+            choosing_lang: true,
+            setup: SetupForm::from_recent(initial),
             sorting: None,
             overlay: None,
             recent_path: flags.recent_path,
         };
-        (app, operation::focus_next())
+        (app, Task::none())
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Setup(msg) => self.setup.update(msg),
+            Message::HighlightLanguage(lang) => {
+                self.lang = lang;
+                Task::none()
+            }
+            Message::PickLanguage(lang) => self.pick_language(lang),
+            Message::ChooseLanguage => {
+                self.choosing_lang = true;
+                Task::none()
+            }
+            Message::Setup(msg) => self.setup.update(msg, self.texts()),
             Message::Start => self.start(),
             Message::Opened(result) => self.opened(result),
             Message::Sort(msg) => self
@@ -93,25 +112,43 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        if self.choosing_lang {
+            return lang_view::view(self.lang);
+        }
+        let t = self.texts();
         let screen = match &self.sorting {
-            Some(sorting) if sorting.snapshot.is_done() => done_view::view(&sorting.snapshot),
-            Some(sorting) => sorting_view::view(sorting),
-            None => setup_view::view(&self.setup),
+            Some(sorting) if sorting.snapshot.is_done() => done_view::view(&sorting.snapshot, t),
+            Some(sorting) => sorting_view::view(sorting, t),
+            None => setup_view::view(&self.setup, self.lang),
         };
         match &self.overlay {
             None => screen,
-            Some(Overlay::Connecting(target)) => stack![screen, connecting_modal(target)].into(),
-            Some(Overlay::Error(reason)) => stack![screen, error_modal(reason)].into(),
+            Some(Overlay::Connecting(target)) => stack![screen, connecting_modal(target, t)].into(),
+            Some(Overlay::Error(reason)) => stack![screen, error_modal(reason, t)].into(),
         }
+    }
+
+    fn texts(&self) -> &'static Texts {
+        self.lang.texts()
+    }
+
+    /// Switch to `lang`, remember it, and continue to setup.
+    fn pick_language(&mut self, lang: Lang) -> Task<Message> {
+        self.lang = lang;
+        self.choosing_lang = false;
+        self.remember_setup();
+        operation::focus_next()
     }
 
     fn start(&mut self) -> Task<Message> {
         if self.overlay.is_some() || self.sorting.is_some() {
             return Task::none();
         }
-        match self.setup.specs() {
+        let t = self.texts();
+        match self.setup.specs(t) {
             Ok((origin, destination)) => {
-                self.overlay = Some(Overlay::Connecting(connect_target(&origin, &destination)));
+                let target = connect_target(&origin, &destination, t);
+                self.overlay = Some(Overlay::Connecting(target));
                 worker::open_session(origin, destination, self.setup.depth).map(Message::Opened)
             }
             Err(reason) => {
@@ -149,10 +186,13 @@ impl App {
             return;
         };
         // Losing the remembered folders is harmless; never block sorting on it.
-        let _ = recent::save(path, &self.setup.to_recent());
+        let _ = recent::save(path, &self.setup.to_recent(self.lang));
     }
 
     fn on_key(&mut self, key: KeyPress) -> Task<Message> {
+        if self.choosing_lang {
+            return self.on_language_key(key);
+        }
         if self.overlay.is_some() {
             return self.on_overlay_key(key);
         }
@@ -162,6 +202,16 @@ impl App {
             Some(sorting) => sorting.on_key(key),
             None if key == KeyPress::Tab => operation::focus_next(),
             None => Task::none(),
+        }
+    }
+
+    fn on_language_key(&mut self, key: KeyPress) -> Task<Message> {
+        match key {
+            KeyPress::Left | KeyPress::Right | KeyPress::Tab => {
+                self.update(Message::HighlightLanguage(self.lang.next()))
+            }
+            KeyPress::Enter => self.pick_language(self.lang),
+            _ => Task::none(),
         }
     }
 
@@ -200,11 +250,12 @@ fn initial_values(flags: &Flags) -> Recent {
         origin: flags.origin.clone().unwrap_or(remembered.origin),
         destination: flags.destination.clone().unwrap_or(remembered.destination),
         depth: flags.depth.unwrap_or(remembered.depth),
+        lang: remembered.lang,
     }
 }
 
 /// What the "CONNECTING TO …" box names: the SSH host(s), else "folders".
-fn connect_target(origin: &LocationSpec, destination: &LocationSpec) -> String {
+fn connect_target(origin: &LocationSpec, destination: &LocationSpec, t: &Texts) -> String {
     let hosts: Vec<&str> = [origin, destination]
         .into_iter()
         .filter_map(|spec| match spec {
@@ -213,7 +264,7 @@ fn connect_target(origin: &LocationSpec, destination: &LocationSpec) -> String {
         })
         .collect();
     if hosts.is_empty() {
-        return "folders".into();
+        return t.local_folders.into();
     }
     hosts.join(" + ")
 }
@@ -226,8 +277,10 @@ mod tests {
     fn connect_target_names_ssh_hosts() {
         let local = LocationSpec::parse_local("/tmp");
         let nas = LocationSpec::parse_ssh("nas:/srv").unwrap();
-        assert_eq!(connect_target(&local, &local), "folders");
-        assert_eq!(connect_target(&nas, &local), "nas");
+        let t = Lang::En.texts();
+        assert_eq!(connect_target(&local, &local, t), "folders");
+        assert_eq!(connect_target(&nas, &local, t), "nas");
+        assert_eq!(connect_target(&local, &local, Lang::PtBr.texts()), "pastas");
     }
 
     #[test]
@@ -238,6 +291,7 @@ mod tests {
             origin: "/old".into(),
             destination: "/dst".into(),
             depth: 2,
+            lang: Lang::PtBr,
         };
         recent::save(&path, &saved).unwrap();
         let flags = Flags {
