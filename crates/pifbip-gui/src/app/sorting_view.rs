@@ -3,7 +3,7 @@
 
 use iced::widget::text::Wrapping;
 use iced::widget::{
-    Space, button, column, container, image, progress_bar, row, scrollable, stack, text, text_input,
+    Space, button, column, container, image, progress_bar, row, scrollable, stack, text,
 };
 use iced::{Alignment, ContentFit, Element, Length};
 
@@ -18,8 +18,8 @@ use crate::i18n::Texts;
 use crate::preview::PreviewBody;
 use crate::theme;
 use crate::widgets::{
-    BODY_SIZE, LABEL_SIZE, body, caps_label, close_button, elide_start, key_hints, neutral_button,
-    wordmark,
+    BODY_SIZE, LABEL_SIZE, body, caps_label, close_button, elide_start, error_line, key_hints,
+    neutral_button, text_field, wordmark,
 };
 
 const LIST_WIDTH: f32 = 340.0;
@@ -164,7 +164,7 @@ fn file_row<'a>(
 fn preview_pane<'a>(sorting: &'a Sorting, t: &'static Texts) -> Element<'a, Message> {
     let (content, caption) = match &sorting.preview {
         PreviewSlot::Loading => (body(t.loading_preview, theme::MUTED), String::new()),
-        PreviewSlot::Failed(reason) => (body(format!("✗ {reason}"), theme::PRIMARY), String::new()),
+        PreviewSlot::Failed(reason) => (error_line(reason), String::new()),
         PreviewSlot::Ready { preview, frame, .. } => (
             preview_body(&preview.body, frame.as_ref(), &preview.caption, t),
             preview.caption.clone(),
@@ -226,13 +226,13 @@ fn fitted<'a>(handle: image::Handle) -> Element<'a, Message> {
 }
 
 fn prompt<'a>(sorting: &'a Sorting, t: &'static Texts) -> Element<'a, Message> {
-    let input = text_input(t.prompt_placeholder, &sorting.input)
-        .id(PROMPT_ID)
-        .on_input(|value| Message::Sort(SortMsg::InputChanged(value)))
-        .on_submit(Message::Sort(SortMsg::Submit))
-        .size(BODY_SIZE)
-        .padding([6, 10])
-        .style(theme::input);
+    let input = text_field(
+        PROMPT_ID,
+        t.prompt_placeholder,
+        &sorting.input,
+        |value| Message::Sort(SortMsg::InputChanged(value)),
+        Message::Sort(SortMsg::Submit),
+    );
     let line = row![caps_label(t.move_to, theme::PRIMARY), input]
         .spacing(10)
         .align_y(Alignment::Center);
@@ -297,14 +297,12 @@ fn status_text<'a>(status: &'a Status, t: &'static Texts) -> Element<'a, Message
             Space::new().height(Length::Fixed(4.0)).into()
         }
         Status::Working => body(t.working, theme::TEXT),
-        Status::Done(Outcome::MoveError(reason)) | Status::Failed(reason) => {
-            body(format!("✗ {reason}"), theme::PRIMARY)
-        }
+        Status::Done(Outcome::MoveError(reason)) | Status::Failed(reason) => error_line(reason),
+        Status::Done(Outcome::FolderExists(name)) => body((t.folder_exists)(name), theme::PRIMARY),
         Status::Done(outcome) => body(outcome_text(outcome, t), theme::TEXT),
         Status::NothingToRename => body(t.nothing_to_rename, theme::PRIMARY),
         Status::NoMatchingFolder => body(t.no_matching_folder, theme::PRIMARY),
         Status::NewFolderUnnamed => body(t.new_folder_unnamed, theme::PRIMARY),
-        Status::FolderExists(name) => body((t.folder_exists)(name), theme::PRIMARY),
         Status::Renamed { from, to } => body((t.renamed)(from, to), theme::TEXT),
     }
 }
@@ -320,6 +318,7 @@ fn outcome_text(outcome: &Outcome, t: &'static Texts) -> String {
         Outcome::Undone => t.undone.to_string(),
         Outcome::AtStart => t.at_start.to_string(),
         Outcome::MoveError(reason) => reason.clone(),
+        Outcome::FolderExists(name) => (t.folder_exists)(name),
         Outcome::Done => String::new(),
     }
 }
@@ -331,7 +330,7 @@ fn hints<'a>(t: &'static Texts) -> Element<'a, Message> {
             ("CTRL+N", t.hint_new_folder),
             ("TAB", t.hint_complete),
             ("↑↓", t.hint_select),
-            ("CTRL+SPACE|→", t.hint_skip),
+            ("SPACE|→", t.hint_skip),
             ("CTRL+Z|←", t.hint_back),
             ("CTRL+R", t.hint_rename),
             ("ESC", t.hint_return_to_setup),

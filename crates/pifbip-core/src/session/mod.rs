@@ -49,6 +49,8 @@ pub enum Outcome {
     Skipped,
     Undone,
     MoveError(String),
+    /// [`SortSession::move_to_new`] found the folder already there.
+    FolderExists(String),
     AtStart,
     Done,
 }
@@ -228,6 +230,24 @@ impl SortSession {
     /// Move the current file into `subfolder` under the destination, then
     /// advance. On any error the session stays on the same file, so a network
     /// hiccup never silently passes over it.
+    /// Move into a folder that must not exist yet, so a name meant to be new
+    /// never merges into an existing folder (including one that differs only
+    /// in case on a case-insensitive filesystem, or one deeper than listed).
+    pub fn move_to_new(&mut self, subfolder: &str) -> Outcome {
+        if self.current_source().is_none() {
+            return Outcome::Done;
+        }
+        if let Err(reason) = check_subfolder(subfolder) {
+            return Outcome::MoveError(reason);
+        }
+        let target_dir = self.destination.root.join(subfolder);
+        match self.destination.store.exists(&target_dir) {
+            Ok(true) => Outcome::FolderExists(subfolder.to_string()),
+            Ok(false) => self.move_to(subfolder),
+            Err(e) => Outcome::MoveError(format!("checking folder: {e}")),
+        }
+    }
+
     pub fn move_to(&mut self, subfolder: &str) -> Outcome {
         let Some((source_store, source)) = self.current_source() else {
             return Outcome::Done;

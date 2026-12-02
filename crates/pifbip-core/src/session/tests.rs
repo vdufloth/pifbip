@@ -368,3 +368,18 @@ fn rename_allows_a_case_only_change() {
     assert!(s.subdir_listing().contains(&"photos".to_string()));
     assert!(dst.path().join("photos").is_dir());
 }
+
+#[test]
+fn move_to_new_refuses_an_existing_folder() {
+    let (src, dst, mut s) = local_session(&["a.txt"]);
+    fs::create_dir_all(dst.path().join("pics/deep")).unwrap();
+
+    assert_eq!(
+        s.move_to_new("pics/deep"),
+        Outcome::FolderExists("pics/deep".into())
+    );
+    assert!(src.path().join("a.txt").exists(), "nothing moved");
+
+    assert!(matches!(s.move_to_new("fresh"), Outcome::Moved { .. }));
+    assert!(dst.path().join("fresh/a.txt").exists());
+}

@@ -1,7 +1,9 @@
 //! Small view building blocks shared by every screen, so the 8-bit styling
 //! is applied consistently.
 
-use iced::widget::{Space, button, center, column, container, opaque, row, svg, text};
+use iced::widget::{
+    Id, Space, button, center, column, container, opaque, row, svg, text, text_input,
+};
 use iced::{Alignment, Color, Element, Length};
 
 use crate::app::message::Message;
@@ -150,6 +152,34 @@ pub fn key_hints<'a>(hints: &[(&str, &str)], t: &'static Texts) -> Element<'a, M
         line = line.push(hint.push(body(action.to_string(), theme::MUTED)));
     }
     line.wrap().into()
+}
+
+/// The app's single-line text input: `id` for focus, `on_input` per edit,
+/// `on_submit` on Enter.
+///
+/// ```ignore
+/// text_field(PROMPT_ID, "type…", &value, Message::Typed, Message::Submit)
+/// ```
+pub fn text_field<'a>(
+    id: Id,
+    placeholder: &str,
+    value: &str,
+    on_input: impl Fn(String) -> Message + 'a,
+    on_submit: Message,
+) -> Element<'a, Message> {
+    text_input(placeholder, value)
+        .id(id)
+        .on_input(on_input)
+        .on_submit(on_submit)
+        .size(BODY_SIZE)
+        .padding([6, 10])
+        .style(theme::input)
+        .into()
+}
+
+/// `✗ reason` in the alert color.
+pub fn error_line<'a>(reason: &str) -> Element<'a, Message> {
+    body(format!("✗ {reason}"), theme::PRIMARY)
 }
 
 /// A modal box centered over the whole window that swallows clicks behind it.

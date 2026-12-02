@@ -6,7 +6,7 @@ use iced::window;
 
 use crate::i18n::Lang;
 use crate::preview::PreviewResult;
-use crate::worker::{OpResult, OpenResult, Snapshot};
+use crate::worker::{OpResult, OpenResult, RenameResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Endpoint {
@@ -52,7 +52,7 @@ pub enum SortMsg {
     /// Enter in the rename dialog.
     SubmitRename,
     /// The rename finished: the fresh snapshot, or why it failed.
-    Renamed(Result<Snapshot, String>),
+    Renamed(RenameResult),
 }
 
 /// Keys the app reacts to globally (outside of text editing).
@@ -65,7 +65,6 @@ pub enum KeyPress {
     Right,
     Escape,
     Enter,
-    CtrlSpace,
     CtrlN,
     CtrlZ,
     CtrlR,
@@ -107,7 +106,8 @@ pub fn key_listener(event: iced::Event, status: Status, _window: window::Id) -> 
         return None;
     };
     let press = match (key.as_ref(), modifiers.command()) {
-        (Key::Named(Named::Space), true) => KeyPress::CtrlSpace,
+        // A free Space is text too: on an empty prompt it means skip.
+        (Key::Named(Named::Space), false) if status == Status::Ignored => KeyPress::Letter(' '),
         (Key::Character("n"), true) => KeyPress::CtrlN,
         (Key::Character("z"), true) => KeyPress::CtrlZ,
         (Key::Character("r"), true) => KeyPress::CtrlR,

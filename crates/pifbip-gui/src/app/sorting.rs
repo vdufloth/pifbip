@@ -13,9 +13,7 @@ use super::message::{KeyPress, Message, SortMsg};
 use super::rename::{RENAME_INPUT_ID, RenameDialog};
 use crate::preview::{self, Preview, PreviewBody, PreviewResult};
 use crate::video::VideoStream;
-use crate::worker::{self, OpResult, SessionOp, SessionRef, Snapshot};
-
-type RenameResult = Result<Snapshot, String>;
+use crate::worker::{self, OpResult, RenameResult, SessionOp, SessionRef, Snapshot};
 
 /// Fixed height of a file-list row, so the list can be scrolled by index.
 pub const ROW_HEIGHT: f32 = 24.0;
@@ -43,8 +41,6 @@ pub enum Status {
     NoMatchingFolder,
     /// Ctrl+N with nothing typed.
     NewFolderUnnamed,
-    /// Ctrl+N with the name of a folder that already exists.
-    FolderExists(String),
     /// Ctrl+R with no existing folder selected.
     NothingToRename,
     Renamed {
@@ -74,7 +70,8 @@ pub struct Sorting {
     pub suggestions: Vec<String>,
     pub selected: usize,
     pub status: Status,
-    /// A session operation is running; new ones are ignored until it ends.
+    /// A session operation (or a rename) is running; new ones are ignored
+    /// until it ends, and the rename dialog is frozen.
     pub busy: bool,
     pub preview: PreviewSlot,
     /// The Ctrl+R dialog, while open; it takes every key.
@@ -104,13 +101,19 @@ impl Sorting {
         (sorting, task)
     }
 
+    /// A dialog is open and takes every key, Esc included (it closes the
+    /// dialog instead of leaving the screen).
+    pub fn has_dialog(&self) -> bool {
+        self.rename.is_some()
+    }
+
     pub fn plays_video(&self) -> bool {
         matches!(self.preview, PreviewSlot::Ready { video: Some(_), .. })
     }
 
     pub fn update(&mut self, message: SortMsg) -> Task<Message> {
         match message {
-            SortMsg::InputChanged(text) => self.set_input(text),
+            SortMsg::InputChanged(text) => return self.edit_prompt(text),
             SortMsg::Submit => return self.submit(),
             SortMsg::Back => return self.request(SessionOp::Back),
             SortMsg::Pick(index) => return self.pick(index),
@@ -138,7 +141,6 @@ impl Sorting {
             KeyPress::Tab => return self.pick(self.selected),
             KeyPress::Left if self.input.is_empty() => return self.request(SessionOp::Back),
             KeyPress::Right if self.input.is_empty() => return self.request(SessionOp::Skip),
-            KeyPress::CtrlSpace => return self.request(SessionOp::Skip),
             KeyPress::CtrlN => return self.create_typed_folder(),
             KeyPress::CtrlZ => return self.request(SessionOp::Back),
             KeyPress::CtrlR => return self.open_rename(),
@@ -152,8 +154,18 @@ impl Sorting {
     /// lost focus (e.g. after a click elsewhere) is appended to it and the
     /// prompt takes focus again.
     fn type_into_prompt(&mut self, typed: char) -> Task<Message> {
-        self.set_input(format!("{}{typed}", self.input));
-        focus_end(PROMPT_ID)
+        let edit = self.edit_prompt(format!("{}{typed}", self.input));
+        Task::batch([edit, focus_end(PROMPT_ID)])
+    }
+
+    /// Every edit of MOVE TO. Space on an empty prompt skips the file instead
+    /// of typing: no folder name starts with a space.
+    fn edit_prompt(&mut self, text: String) -> Task<Message> {
+        if self.input.is_empty() && text == " " {
+            return self.request(SessionOp::Skip);
+        }
+        self.set_input(text);
+        Task::none()
     }
 
     fn select_next(&mut self) {
@@ -179,7 +191,7 @@ impl Sorting {
     /// Enter: move to the selected existing folder. On a new file the
     /// previous folder is listed first, so Enter alone repeats the last move.
     fn submit(&mut self) -> Task<Message> {
-        let Some(folder) = self.suggestions.get(self.selected).cloned() else {
+        let Some(folder) = self.selected_folder() else {
             self.status = Status::NoMatchingFolder;
             return Task::none();
         };
@@ -187,18 +199,14 @@ impl Sorting {
     }
 
     /// Ctrl+N: create the typed folder and move there. Refused when nothing
-    /// is typed or the folder already exists (Enter moves into that one).
+    /// is typed; the session refuses a folder that already exists.
     fn create_typed_folder(&mut self) -> Task<Message> {
         let typed = self.input.trim().to_string();
         if typed.is_empty() {
             self.status = Status::NewFolderUnnamed;
             return Task::none();
         }
-        if self.snapshot.listing.contains(&typed) {
-            self.status = Status::FolderExists(typed);
-            return Task::none();
-        }
-        self.request(SessionOp::MoveTo(typed))
+        self.request(SessionOp::MoveToNew(typed))
     }
 
     fn request(&mut self, op: SessionOp) -> Task<Message> {
@@ -260,7 +268,7 @@ impl Sorting {
 
     /// Keys while the rename dialog is open.
     fn on_rename_key(&mut self, key: KeyPress) -> Task<Message> {
-        if self.rename.as_ref().is_some_and(|d| d.pending.is_some()) {
+        if self.busy {
             // Frozen while renaming: closing or editing now would lose track
             // of the result.
             return Task::none();
@@ -280,9 +288,9 @@ impl Sorting {
         }
     }
 
-    /// The highlighted suggestion: suggestions only list folders that
-    /// already exist in the destination.
-    fn rename_target(&self) -> Option<String> {
+    /// The highlighted suggestion, what Enter and Ctrl+R act on. Suggestions
+    /// only list folders that already exist in the destination.
+    fn selected_folder(&self) -> Option<String> {
         self.suggestions.get(self.selected).cloned()
     }
 
@@ -290,7 +298,7 @@ impl Sorting {
         if self.busy {
             return Task::none();
         }
-        let Some(current) = self.rename_target() else {
+        let Some(current) = self.selected_folder() else {
             self.status = Status::NothingToRename;
             return Task::none();
         };
@@ -299,7 +307,10 @@ impl Sorting {
     }
 
     fn edit_rename(&mut self, text: String) {
-        if let Some(dialog) = self.rename.as_mut().filter(|d| d.pending.is_none()) {
+        if self.busy {
+            return;
+        }
+        if let Some(dialog) = &mut self.rename {
             dialog.input = text;
             dialog.error = None;
         }
@@ -309,22 +320,22 @@ impl Sorting {
         let Some(dialog) = &mut self.rename else {
             return Task::none();
         };
-        if dialog.pending.is_some() {
+        if self.busy {
             return Task::none();
         }
         let Some(new) = dialog.wanted() else {
             return self.close_rename();
         };
-        dialog.pending = Some(new.clone());
+        self.busy = true;
         worker::rename_folder(self.session.clone(), dialog.current.clone(), new)
             .map(|result| Message::Sort(SortMsg::Renamed(result)))
     }
 
     fn renamed(&mut self, result: RenameResult) -> Task<Message> {
+        self.busy = false;
         let Some(dialog) = &mut self.rename else {
             return Task::none();
         };
-        let to = dialog.pending.take().unwrap_or_default();
         let snapshot = match result {
             Ok(snapshot) => snapshot,
             Err(reason) => {
@@ -332,13 +343,15 @@ impl Sorting {
                 return focus_end(RENAME_INPUT_ID);
             }
         };
-        let from = dialog.current.clone();
+        // The dialog was frozen while renaming, so its text is what was sent.
+        let (from, to) = (dialog.current.clone(), dialog.input.trim().to_string());
         self.snapshot = snapshot;
-        // A prompt that named the old folder now names the new one.
+        // A prompt that named the old folder now names the new one; either
+        // way the suggestions are re-ranked against the new listing.
         let input = if self.input.trim() == from {
             to.clone()
         } else {
-            self.input.clone()
+            std::mem::take(&mut self.input)
         };
         self.set_input(input);
         self.status = Status::Renamed { from, to };

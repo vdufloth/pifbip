@@ -200,7 +200,7 @@ impl App {
         }
         match &mut self.sorting {
             Some(sorting) if sorting.snapshot.is_done() => self.on_done_key(key),
-            Some(sorting) if key == KeyPress::Escape && sorting.rename.is_none() => {
+            Some(sorting) if key == KeyPress::Escape && !sorting.has_dialog() => {
                 self.update(Message::ToSetup)
             }
             Some(sorting) => sorting.on_key(key),

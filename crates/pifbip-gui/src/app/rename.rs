@@ -14,9 +14,6 @@ pub struct RenameDialog {
     pub input: String,
     /// Why the last attempt failed; the dialog stays open to fix the name.
     pub error: Option<String>,
-    /// The name sent to the session while the rename runs. The dialog is
-    /// frozen until it ends, so the result always matches what was sent.
-    pub pending: Option<String>,
 }
 
 impl RenameDialog {
@@ -25,7 +22,6 @@ impl RenameDialog {
             input: current.clone(),
             current,
             error: None,
-            pending: None,
         }
     }
 

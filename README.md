@@ -95,7 +95,7 @@ pifbip-gui ~/Downloads nas:/srv/photos/sorted -d 1
 | **Ctrl+N** | Create the typed folder and move there (refused if empty or the folder already exists) |
 | **Tab** | Complete the highlighted suggestion |
 | **↑ / ↓** | Select a suggestion |
-| **Ctrl+Space** or **→** (empty prompt) | Skip |
+| **Space** or **→** (empty prompt) | Skip |
 | **Ctrl+Z** or **←** (empty prompt) | Back one file, undoing its move |
 | **Ctrl+R** | Rename the highlighted destination folder: a dialog shows its current name with an edit for the new one (Enter renames, Esc cancels) |
 | **Esc** | Return to the setup screen |
